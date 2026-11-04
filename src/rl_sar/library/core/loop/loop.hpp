@@ -29,6 +29,16 @@ public:
     LoopFunc(const std::string &name, float period, std::function<void()> func, int bindCPU = -1)
         : _name(name), _period(period), _func(func), _bindCPU(bindCPU), _running(false) {}
 
+    ~LoopFunc()
+    {
+        // 线程已改为可 join（start 中不再 detach），若使用方忘了 shutdown，
+        // std::thread 析构时会 std::terminate，这里兜底停一次。
+        if (_thread.joinable())
+        {
+            shutdown();
+        }
+    }
+
     void start()
     {
         _running = true;
@@ -43,7 +53,12 @@ public:
         {
             _thread = std::thread(&LoopFunc::loop, this);
         }
-        _thread.detach();
+        // 注意：这里不能 detach()。
+        // detach 后 _thread 立即变成 non-joinable，shutdown() 里的 join() 会被跳过，
+        // 于是"停循环"只是把 _running 置 false 就返回，线程可能还在跑 _func()。
+        // 退出仿真时就会出现：主线程已析构 mj_data / 推理模型，loop_rl 线程仍在
+        // 调用 forward() 或访问 mj_data -> 段错误（Ctrl+C 退出时的 core dump 即此）。
+        // 保留 joinable，让 shutdown() 真正等到线程退出。
     }
 
     void shutdown()

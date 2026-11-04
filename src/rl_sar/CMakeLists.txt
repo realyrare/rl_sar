@@ -90,6 +90,12 @@ endif()
 
 set(INFERENCE_RUNTIME_DIR "${PROJECT_ROOT_DIR}/library/inference_runtime")
 
+# 后端开关：板端（RK3588 等）只部署 ONNX 时用
+#   cmake -DENABLE_TORCH_BACKEND=OFF ...
+# 关掉后不链接 libtorch，可执行文件与依赖体积大幅减小，也不会加载 .pt。
+option(ENABLE_TORCH_BACKEND "使用 LibTorch 后端（.pt）" ON)
+option(ENABLE_ONNX_BACKEND "使用 ONNX Runtime 后端（.onnx）" ON)
+
 # ONNX Runtime Setup
 set(USE_ONNX "OFF")
 set(ONNX_RUNTIME_LIB "")
@@ -102,7 +108,7 @@ if(EXISTS "/etc/nv_tegra_release")
     message(STATUS "Jetson platform detected - ONNX Runtime will be disabled")
 endif()
 
-if(EXISTS "${ONNX_RUNTIME_DIR}/include" AND EXISTS "${ONNX_RUNTIME_DIR}/lib" AND NOT IS_JETSON)
+if(ENABLE_ONNX_BACKEND AND EXISTS "${ONNX_RUNTIME_DIR}/include" AND EXISTS "${ONNX_RUNTIME_DIR}/lib" AND NOT IS_JETSON)
     set(USE_ONNX "ON")
     add_compile_definitions(USE_ONNX)
 
@@ -165,7 +171,7 @@ set(USE_TORCH "OFF")
 set(TORCH_LIBRARIES "")
 set(LIBTORCH_DIR "${INFERENCE_RUNTIME_DIR}/libtorch")
 
-if(EXISTS "${LIBTORCH_DIR}/include" AND EXISTS "${LIBTORCH_DIR}/lib")
+if(ENABLE_TORCH_BACKEND AND EXISTS "${LIBTORCH_DIR}/include" AND EXISTS "${LIBTORCH_DIR}/lib")
     set(USE_TORCH "ON")
     add_compile_definitions(USE_TORCH)
 
@@ -768,6 +774,12 @@ endif()
 # install(TARGETS test_observation_buffer DESTINATION lib/${PROJECT_NAME})
 # add_executable(test_vector_math test/test_vector_math.cpp)
 # install(TARGETS test_vector_math DESTINATION lib/${PROJECT_NAME})
+
+# .pt 与 .onnx 输出一致性对比（切换 ONNX 推理前跑一次）
+if(USE_TORCH AND USE_ONNX)
+    add_executable(test_model_compare test/test_model_compare.cpp)
+    target_link_libraries(test_model_compare inference_runtime)
+endif()
 
 # add_executable(test_inference_stability test/test_inference_stability.cpp)
 # target_link_libraries(test_inference_stability

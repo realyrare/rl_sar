@@ -64,8 +64,9 @@ RL_Sim::RL_Sim(int argc, char **argv)
     std::string filename = std::string(CMAKE_CURRENT_SOURCE_DIR) + "/../rl_sar_zoo/" + this->robot_name + "_description/mjcf/" + this->scene_name + ".xml";
 
     // start physics thread
-    std::thread physicsthreadhandle(&PhysicsThread, sim.get(), filename.c_str());
-    physicsthreadhandle.detach();
+    // 不能 detach：PhysicsThread 结束时会 mj_deleteData/mj_deleteModel，
+    // 必须能在析构时 join，等它释放完再让主线程收尾，否则退出阶段段错误。
+    this->physics_thread = std::thread(&PhysicsThread, sim.get(), filename.c_str());
 
     while (1)
     {
@@ -153,11 +154,18 @@ RL_Sim::~RL_Sim()
 {
     // Clear static instance pointer
     instance = nullptr;
-
     this->loop_keyboard->shutdown();
     this->loop_joystick->shutdown();
     this->loop_control->shutdown();
     this->loop_rl->shutdown();
+    // 停完自己的 loop 再等物理线程：它退出时负责 mj_deleteData/mj_deleteModel，
+    // 必须在任何一方继续访问 mj_data 之前把它 join 掉（否则 Ctrl+C 退出必崩）。
+    if (this->physics_thread.joinable())
+    {
+        this->physics_thread.join();
+    }
+    // mj_model / mj_data 由 PhysicsThread 加载，但不在本类里 delete：
+    // 它们同时被 Simulate 内部引用，进程马上退出，交给操作系统回收最安全。
 #ifdef PLOT
     this->loop_plot->shutdown();
 #endif
@@ -707,9 +715,16 @@ void RL_Sim::Plot()
 }
 
 // Signal handler for Ctrl+C
+// 注意：信号处理函数里只能调用异步信号安全的接口。
+// 这里原本用 std::cout（内部有锁与堆分配），在其它线程正持有 cout 锁时被打断，
+// 会出现输出交错甚至崩溃（表现为 Ctrl+C 后直接段错误、连析构都进不去）。
+// 因此改用 write()，且只做 atomic 置位。
 void signalHandler(int signum)
 {
-    std::cout << LOGGER::INFO << "Received signal " << signum << ", exiting..." << std::endl;
+    (void)signum;
+    const char msg[] = "\n[INFO]    Ctrl+C received, exiting...\n";
+    ssize_t written = ::write(STDOUT_FILENO, msg, sizeof(msg) - 1);
+    (void)written;
     if (RL_Sim::instance && RL_Sim::instance->sim)
     {
         RL_Sim::instance->sim->exitrequest.store(1);

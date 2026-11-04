@@ -459,9 +459,13 @@ void PhysicsThread(mj::Simulate* sim, const char* filename) {
 
   PhysicsLoop(*sim);
 
-  // delete everything we allocated
-  mj_deleteData(d);
-  mj_deleteModel(m);
+  // 这里不再释放 m/d。
+  // 原因：本线程因 exitrequest 先退出时，渲染线程随后还会执行
+  //   mjv_freeScene(&scn)  // scn 中的 geom 引用 model 内存
+  // 若此时 model 已被删除，就是 use-after-free —— Ctrl+C 退出必段错误。
+  // 释放交给宿主程序（rl_sim_mujoco 在 RenderLoop 返回、且 join 本线程之后再删）。
+  // mj_deleteData(d);
+  // mj_deleteModel(m);
 }
 
 //------------------------------------------ main --------------------------------------------------

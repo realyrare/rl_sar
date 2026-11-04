@@ -88,6 +88,10 @@ private:
     mjData *mj_data;
     mjModel *mj_model;
     std::string scene_name;
+    // MuJoCo 物理线程句柄：必须可 join。
+    // PhysicsThread 退出时会 mj_deleteData/mj_deleteModel 掉仿真用的 m/d（全局指针），
+    // 之前 detach 后主线程析构与它并发访问/二次释放 -> Ctrl+C 退出必段错误。
+    std::thread physics_thread;
 
     // joystick
     std::unique_ptr<Joystick> sys_js;

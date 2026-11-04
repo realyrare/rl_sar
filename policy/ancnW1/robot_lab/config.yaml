@@ -33,7 +33,11 @@
 # - dof_pos[j] perturbations couple j=1,2->wheel12, 4,5->wheel13, 7,8->wheel14,
 #   10,11->wheel15, i.e. the 12 leg dims are grouped per leg fl, fr, hl, hr.
 ancnW1/robot_lab:
-  model_name: "policy.pt"
+  # 推理后端由扩展名自动选择（见 inference_runtime 的 ModelFactory）：
+  #   .onnx -> ONNX Runtime（RK3588 等板端部署用这个，不依赖 libtorch）
+  #   .pt   -> TorchScript
+  # 两个文件同源导出，实测输出最大误差 9.5e-06、ONNX 快约一倍。
+  model_name: "policy.onnx"
   # 244 = 本体 57（ang_vel 3 + gravity_vec 3 + commands 3 + dof_pos 16 + dof_vel 16 + actions 16）
   #     + 地形 187（17 × 11 的高度扫描网格），见下方 height_scan 段。
   num_observations: 244
