@@ -13,6 +13,8 @@
 
 #include "ancnW1_can_interface.hpp"
 
+#include "ancnW1_log.hpp"
+
 #include <algorithm>
 #include <cstring>
 #include <iostream>
@@ -75,7 +77,7 @@ bool CanInterface::Open(const std::string &ifname)
     // 重复打开保护：同一个对象不允许持有两个 fd
     if (sock_ >= 0)
     {
-        std::cerr << "[CanInterface] already opened on " << ifname_ << std::endl;
+        ANCN_ERROR("CAN") << "already opened on " << ifname_ << std::endl;
         return false;
     }
 
@@ -88,7 +90,7 @@ bool CanInterface::Open(const std::string &ifname)
     sock_ = socket(PF_CAN, SOCK_RAW, CAN_RAW);
     if (sock_ < 0)
     {
-        std::cerr << "[CanInterface] socket() failed: " << strerror(errno)
+        ANCN_ERROR("CAN") << "socket() failed: " << strerror(errno)
                   << " (need CAP_NET_RAW or root)" << std::endl;
         sock_ = -1;
         return false;
@@ -100,7 +102,7 @@ bool CanInterface::Open(const std::string &ifname)
     int enable_fd = 1;
     if (setsockopt(sock_, SOL_CAN_RAW, CAN_RAW_FD_FRAMES, &enable_fd, sizeof(enable_fd)) < 0)
     {
-        std::cerr << "[CanInterface] setsockopt(CAN_RAW_FD_FRAMES) failed: "
+        ANCN_ERROR("CAN") << "setsockopt(CAN_RAW_FD_FRAMES) failed: "
                   << strerror(errno) << " (kernel/module may not support CAN-FD)" << std::endl;
         Close();
         return false;
@@ -114,7 +116,7 @@ bool CanInterface::Open(const std::string &ifname)
     ifr.ifr_name[IFNAMSIZ - 1] = '\0';
     if (ioctl(sock_, SIOCGIFINDEX, &ifr) < 0)
     {
-        std::cerr << "[CanInterface] ioctl(SIOCGIFINDEX) for " << ifname
+        ANCN_ERROR("CAN") << "ioctl(SIOCGIFINDEX) for " << ifname
                   << " failed: " << strerror(errno) << std::endl;
         Close();
         return false;
@@ -127,7 +129,7 @@ bool CanInterface::Open(const std::string &ifname)
     addr.can_ifindex = ifr.ifr_ifindex;
     if (bind(sock_, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) < 0)
     {
-        std::cerr << "[CanInterface] bind() to " << ifname
+        ANCN_ERROR("CAN") << "bind() to " << ifname
                   << " failed: " << strerror(errno) << std::endl;
         Close();
         return false;
@@ -139,7 +141,7 @@ bool CanInterface::Open(const std::string &ifname)
     setsockopt(sock_, SOL_SOCKET, SO_SNDTIMEO, &send_tv, sizeof(send_tv));
     setsockopt(sock_, SOL_SOCKET, SO_RCVTIMEO, &recv_tv, sizeof(recv_tv));
 
-    std::cout << "[CanInterface] opened " << ifname
+    ANCN_INFO("CAN") << "opened " << ifname
               << " (CAN-FD, 1Mbps arb / 5Mbps data)" << std::endl;
     return true;
 }
@@ -371,12 +373,24 @@ void CanInterface::ReceiveLoop()
             continue;
         }
 
-        // 假设：反馈帧的 CAN ID 即电机 ID（手册未明示，待厂商确认）。
+        // 反馈帧的 CAN ID = 电机 ID（手册 §3.2.1：主站 0x00 / 从站 0x01~0x06）。
         // 取低 8 位后必须在 1~16 范围内才是我们要的电机。
         uint8_t motor_id = static_cast<uint8_t>(frame.can_id & 0xFF);
         if (motor_id < 1 || motor_id > kMaxMotorId)
         {
             error_count_.fetch_add(1);
+            // 上电自检用：若固件实际用的不是"CAN ID = 电机 ID"（或有拓展帧/远程帧
+            // 混进来），这些帧会全部落到这里被丢弃，上层只看到"所有电机 never
+            // received"，无法判断是接线问题还是 ID 格式问题。
+            // 限流打印前 8 条，把真实 CAN ID 暴露出来，之后只累加 err 计数。
+            if (unknown_id_logs_.fetch_add(1) < 8)
+            {
+                ANCN_WARN("CAN") << "rx frame can_id=0x" << std::hex
+                                 << (frame.can_id & 0x1FFFFFFFU) << std::dec
+                                 << " len=" << static_cast<int>(frame.len)
+                                 << " does not map to a motor id (expect 1~16); "
+                                    "later ones only bump err=";
+            }
             continue;
         }
 
@@ -400,9 +414,10 @@ void CanInterface::ReceiveLoop()
  * @param[out] out 12 字节原始反馈（未经解析，解析由 MotorDriver::ParseFeedback 负责）
  * @return true=取到了数据；false=参数非法，或**该电机至今没来过任何反馈**
  *
- * @note 本函数只保证"曾经收到过"，不判断数据是否新鲜。
- *       若要判断是否掉线（例如超过 N 毫秒没更新），需在 MotorFsm 里
- *       结合 FeedbackSlot 的时间戳来做——那是 kCommTimeout 的职责。
+ * @note 本函数只保证"曾经收到过"，**不判断数据是否新鲜**。
+ *       电机掉线后这里依旧返回旧值（见下面的设计取舍），
+ *       因此控制环必须改用 GetLatestFeedbackFresh() 或先查 FeedbackAge()。
+ *       否则控制器会拿着几百毫秒前的 q/dq 继续闭环，输出方向错误的力矩。
  *
  * @note 这里的设计取舍：宁可返回旧数据也不清空。清空会让上层误以为
  *       "关节位置变成 0"，而保留旧值至少不会出现伪跳变。
@@ -420,6 +435,92 @@ bool CanInterface::GetLatestFeedback(uint8_t motor_id, std::array<uint8_t, kFeed
     {
         return false;   // 该电机从未回过帧（可能没上电 / ID 不对）
     }
+    *out = slot.data;
+    return true;
+}
+
+/**
+ * @brief 查询某电机反馈的年龄（距最后一次收到反馈的时长）
+ *
+ * @param motor_id 电机编号 1~16
+ * @return 距今年长；**从未收到过**该电机反馈、或 ID 非法时返回
+ *         std::chrono::milliseconds::max()
+ *
+ * @note 为什么必须基于时间戳而不能看 fresh 标志：
+ *       fresh 只表示"历史上收到过"，一旦置 true 就永不复位。
+ *       运行中拔线、总线掉线、电机保护性失能（不再发帧）时，
+ *       fresh 依然是 true —— 只有时间戳能反映"多久没更新"。
+ *
+ * @note 返回 max() 而非 0：让"从未收到"天然比任何阈值都大，
+ *       上层一个 `age > timeout` 就能同时覆盖"从未收到"和"掉线"两种情况。
+ *
+ * @note 精度：duration_cast 到毫秒会向下取整（0.9ms → 0ms），
+ *       对 20ms 量级的判定无影响。
+ */
+std::chrono::milliseconds CanInterface::FeedbackAge(uint8_t motor_id) const
+{
+    if (motor_id < 1 || motor_id > kMaxMotorId)
+    {
+        return std::chrono::milliseconds::max();
+    }
+
+    const FeedbackSlot &slot = feedbacks_[motor_id];
+    std::lock_guard<std::mutex> lock(slot.mtx);
+    if (!slot.fresh)
+    {
+        return std::chrono::milliseconds::max();  // 从未收到
+    }
+
+    return std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - slot.ts);
+}
+
+/**
+ * @brief 取"新鲜"的反馈：年龄超过 max_age 一律视为不可用
+ *
+ * @param motor_id 电机编号 1~16
+ * @param[out] out 12 字节原始反馈
+ * @param max_age  允许的最大陈旧时长
+ * @return true=有数据且未超时；false=从未收到 / 已超时 / 参数非法
+ *
+ * @note 与 GetLatestFeedback() 的唯一区别就是多了时间戳校验，
+ *       数据拷贝与加锁逻辑一致（per-slot mutex，锁作用域仅一次 memcpy）。
+ *
+ * @note 这是控制环应当使用的接口：返回 false 意味着该关节状态不可信，
+ *       调用方必须停机/降级，而不是沿用上一次的值继续算力矩。
+ */
+bool CanInterface::GetLatestFeedbackFresh(uint8_t motor_id,
+                                         std::array<uint8_t, kFeedbackLen> *out,
+                                         std::chrono::milliseconds max_age,
+                                         std::chrono::milliseconds *age_out) const
+{
+    if (motor_id < 1 || motor_id > kMaxMotorId || out == nullptr)
+    {
+        return false;
+    }
+
+    const FeedbackSlot &slot = feedbacks_[motor_id];
+    std::lock_guard<std::mutex> lock(slot.mtx);
+    if (!slot.fresh)
+    {
+        if (age_out != nullptr)
+        {
+            *age_out = std::chrono::milliseconds::max();  // 从未收到
+        }
+        return false;
+    }
+
+    const auto age = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - slot.ts);
+    if (age_out != nullptr)
+    {
+        *age_out = age;
+    }
+    if (age > max_age)
+    {
+        return false;  // 数据陈旧 → 视为掉线
+    }
+
     *out = slot.data;
     return true;
 }

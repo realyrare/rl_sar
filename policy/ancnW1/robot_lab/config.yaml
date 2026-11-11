@@ -61,6 +61,12 @@ ancnW1/robot_lab:
   # 打开了该项。参数与 m20/robot_lab/config.yaml 完全一致（同一套扫描配置）。
   height_scan_grid_x: 17        # 沿机体系 x（前后）的采样点数
   height_scan_grid_y: 11        # 沿机体系 y（左右）的采样点数
+  # ⚠️ 真机第一阶段（2026-11）：height_scan 恒 0（InitObservations 初始化后无人更新）。
+  #   语义 = 策略看到"周围全是平地"。由于 m20 实测确认本 checkpoint 的 height_scan
+  #   基准是"世界绝对高度、平地 ≈ 0"，零填充恰是平地的正确观测值，平地闭环无需重训。
+  #   但策略因此看不到真实地形 —— 上台阶/斜坡/坑洞必踩空。第二阶段接深度相机，
+  #   采样为该 17×11 网格后填入（仍用世界绝对高度基准：相对机体高度 + 标称站立
+  #   高度 0.537，无需全局定位），再 clip 到 ±1。
   height_scan_resolution: 0.1   # 采样间距（米）
   height_scan_range: 2.0        # 向下射线的最大射程（米）
   height_scan_geom_group: 3     # 只对该 group 的几何体（地形）发射射线，避免打到自身腿脚

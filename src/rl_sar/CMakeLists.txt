@@ -605,6 +605,9 @@ if(SYSTEM_TYPE STREQUAL "Linux")
         src/ancnW1_can_interface.cpp
         src/ancnW1_motor_driver.cpp
         src/ancnW1_motor_fsm.cpp
+        src/ancnW1_imu_hipnuc.cpp
+        src/ancnW1_log.cpp
+        src/ancnW1_blackbox.cpp
     )
     target_link_libraries(rl_real_ancnW1
         rl_sdk

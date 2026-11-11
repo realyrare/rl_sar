@@ -262,31 +262,38 @@ void MotorDriver::BuildRunFrame(
     }
 }
 
-bool MotorDriver::ParseFeedback(const uint8_t *data, size_t len, MotorFeedback *fb) const
+bool MotorDriver::ParseFeedback(uint8_t motor_id, const uint8_t *data, size_t len, MotorFeedback *fb) const
 {
     if (data == nullptr || len < 12 || fb == nullptr)
     {
         return false;
     }
 
+    // 取该电机的型号阈值。越界 ID 退到 types_[0]（构造时已填通用值），
+    // 这样即便上层传了 0 也不会读脏内存。
+    // 为什么必须按 ID 分：反馈帧只有 16 位原始值，没有任何型号标识，
+    // 反映射区间取错会得到成比例错误的物理量 —— 例如把 P100MAX-S（±650 N·m）
+    // 的力矩按 ±30 解析，读数会放大 21.7 倍，观测直接失效。
+    const MotorTypeConfig &cfg =
+        types_[(motor_id >= 1 && motor_id <= CanInterface::kMaxMotorId) ? motor_id : 0];
+
     // MSGID（Byte0-1，小端）
     fb->msgid = static_cast<uint16_t>(data[0]) | (static_cast<uint16_t>(data[1]) << 8);
 
-    // 位置（Byte2-3，对称映射；注意：反馈帧不带 motor_id，所以用哪个阈值取决于上层）
-    // 这里用通用阈值（手册 §3.3.4 全型号 P_MIN/P_MAX 都是 ±12.5）
+    // 位置（Byte2-3，对称映射）
+    // 手册 §3.3.4：P_MIN/P_MAX 全型号统一 ±12.5，与型号无关，仍走配置以免将来分叉
     uint16_t p_raw = static_cast<uint16_t>(data[2]) | (static_cast<uint16_t>(data[3]) << 8);
-    fb->q = FromUint16Symmetric(p_raw, -12.5f, 12.5f);
+    fb->q = FromUint16Symmetric(p_raw, cfg.p_min, cfg.p_max);
 
     // 速度（Byte4-5）
+    // 阈值分型号（P 系列 ±65; W110-S/W150-S ±300; W190-S ±200）
     uint16_t v_raw = static_cast<uint16_t>(data[4]) | (static_cast<uint16_t>(data[5]) << 8);
-    // 速度阈值因型号不同（P: ±65; W110-S/W150-S: ±300; W190-S: ±200）
-    // 用保守的 ±65（P 系列）；解析后由调用方根据电机 ID 重新计算或标记
-    fb->dq = FromUint16Symmetric(v_raw, -65.0f, 65.0f);
+    fb->dq = FromUint16Symmetric(v_raw, cfg.v_min, cfg.v_max);
 
     // 力矩（Byte6-7）
+    // 阈值分型号（P55/W110-S/W150-S ±30；P65 ±50；P100MAX-S ±650）
     uint16_t t_raw = static_cast<uint16_t>(data[6]) | (static_cast<uint16_t>(data[7]) << 8);
-    // 力矩阈值因型号不同；用保守的 ±30（P55 / W110-S / W150-S）
-    fb->tau = FromUint16Symmetric(t_raw, -30.0f, 30.0f);
+    fb->tau = FromUint16Symmetric(t_raw, cfg.t_min, cfg.t_max);
 
     // 温度（Byte8）
     fb->temp_raw = data[8];

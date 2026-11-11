@@ -14,6 +14,8 @@
 
 #include "ancnW1_motor_fsm.hpp"
 
+#include "ancnW1_log.hpp"
+
 #include <iostream>
 #include <algorithm>
 
@@ -116,13 +118,13 @@ void MotorFsm::Enable()
 {
     if (state_ == MotorFsmState::Fault)
     {
-        std::cerr << "[MotorFsm] cannot Enable from Fault; call ClearFault() first" << std::endl;
+        ANCN_ERROR("FSM") << "cannot Enable from Fault; call ClearFault() first" << std::endl;
         return;
     }
     SendCommandFrames(0xFC);  // 使能指令码（手册 §3.3.1.1）
     state_ = MotorFsmState::Enabling;
     state_enter_time_ = std::chrono::steady_clock::now();
-    std::cout << "[MotorFsm] Enable() → Enabling" << std::endl;
+    ANCN_INFO("FSM") << "Enable() → Enabling" << std::endl;
 }
 
 /**
@@ -137,7 +139,7 @@ void MotorFsm::Disable()
     SendCommandFrames(0xFD);  // 失能指令码（手册 §3.3.1.2）
     state_ = MotorFsmState::Disabling;
     state_enter_time_ = std::chrono::steady_clock::now();
-    std::cout << "[MotorFsm] Disable() → Disabling" << std::endl;
+    ANCN_INFO("FSM") << "Disable() → Disabling" << std::endl;
 }
 
 /**
@@ -156,13 +158,13 @@ void MotorFsm::Zero()
 {
     if (state_ != MotorFsmState::Enabled)
     {
-        std::cerr << "[MotorFsm] Zero() requires Enabled state, currently " << StateName(state_) << std::endl;
+        ANCN_ERROR("FSM") << "Zero() requires Enabled state, currently " << StateName(state_) << std::endl;
         return;
     }
     SendCommandFrames(0xEF);  // 设零位指令码（手册 §3.3.1.4）
     state_ = MotorFsmState::Zeroing;
     state_enter_time_ = std::chrono::steady_clock::now();
-    std::cout << "[MotorFsm] Zero() → Zeroing" << std::endl;
+    ANCN_INFO("FSM") << "Zero() → Zeroing" << std::endl;
 }
 
 /**
@@ -180,7 +182,7 @@ void MotorFsm::ClearFault()
 {
     state_ = MotorFsmState::Disabled;
     state_enter_time_ = std::chrono::steady_clock::now();
-    std::cout << "[MotorFsm] ClearFault() → Disabled" << std::endl;
+    ANCN_INFO("FSM") << "ClearFault() → Disabled" << std::endl;
 }
 
 /**
@@ -208,7 +210,7 @@ void MotorFsm::ClearFault()
  * ============================ 每周期做两件事 ============================
  *
  *   ① 故障检测（所有状态都执行）：逐个读 16 个电机的反馈
- *        · 长时间（> kCommTimeout）没收到反馈     → CommTimeout 故障
+ *        · 反馈超过 kFeedbackTimeout 未更新   → CommTimeout 故障
  *        · 状态码 bit1~bit6 任一置位              → 对应类型的硬件故障
  *
  *   ② 状态推进：按 switch(state_) 检查转移条件
@@ -225,27 +227,67 @@ void MotorFsm::Tick()
     auto now = std::chrono::steady_clock::now();
     auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - state_enter_time_);
 
-    // 1) 故障检测（任何状态都检查）
+    // 1) 故障检测（Disabled / Fault 之外的状态都检查）
+    //
+    // 第一判据是"反馈是否新鲜"，而不是"缓存里有没有数据"：
+    //   CanInterface 的槽位是覆盖式的，一旦写入就永久保留。
+    //   掉线之后 GetLatestFeedback() 依旧返回 true（只是数据越来越旧），
+    //   所以用它判断的话，运行中拔线**永远发现不了**，
+    //   控制器会拿着几百毫秒前的 q/dq 继续闭环 —— 这是真机摔机的典型成因。
+    // 这里改用带时间戳的 GetLatestFeedbackFresh()：
+    //   运行期 20ms（4 个控制周期）没更新就判故障；
+    //   过渡期给 200ms 宽限，避免电机刚上电时的瞬态误报。
+    // Fault 之后不再重复检测：故障已经锁定，继续检测只会
+    //   ① 每个控制周期刷一行日志（200Hz 刷屏会拖慢控制线程）
+    //   ② 把 LastFault 从"首因"覆盖成 CommTimeout —— 电机故障后会自行失能、
+    //      停止发帧，必然被误判为掉线，真正的故障类型就被掩盖了。
+    // 恢复必须人工调用 ClearFault()，这也符合"故障要人确认"的安全原则。
+    if (state_ == MotorFsmState::Fault)
+    {
+        return;
+    }
+
+    const auto feedback_timeout = (state_ == MotorFsmState::Enabled)
+                                      ? kFeedbackTimeout
+                                      : kStartupFeedbackTimeout;
+
     for (size_t i = 0; i < motor_count_; ++i)
     {
         uint8_t mid = motor_ids_[i];
         std::array<uint8_t, CanInterface::kFeedbackLen> raw{};
-        if (!can_->GetLatestFeedback(mid, &raw))
+        if (!can_->GetLatestFeedbackFresh(mid, &raw, feedback_timeout))
         {
-            // 未收到反馈 → 检查是否超时
-            if (elapsed > kCommTimeout && state_ != MotorFsmState::Disabled)
+            if (state_ == MotorFsmState::Disabled)
             {
-                RecordFault(mid, MotorFault::CommTimeout);
-                state_ = MotorFsmState::Fault;
-                std::cerr << "[MotorFsm] motor " << static_cast<int>(mid)
-                          << " no feedback for " << elapsed.count() << "ms → Fault" << std::endl;
-                return;
+                continue;  // 未使能阶段不追究：此时电机尚未出力，无摔机风险
             }
-            continue;
+
+            // 区分"从未收到过"（ID 配错 / 未接线 / 未上电）与"运行中掉线"
+            const auto age = can_->FeedbackAge(mid);
+            RecordFault(mid, MotorFault::CommTimeout);
+            state_ = MotorFsmState::Fault;
+            if (age == std::chrono::milliseconds::max())
+            {
+                // 从未收到过：ID 配错 / 未接线 / 未上电
+                // 最常见的原因：电机仍是出厂 CANID = 0x03，6 个电机全挤在同一个
+                // ID 上，只有被当成 slot 3 的那个"看起来活着"，其余永远收不到反馈。
+                ANCN_ERROR("FSM") << "motor " << static_cast<int>(mid)
+                                  << " feedback never received → Fault "
+                                  << "(most likely CANID is still the factory 0x03: "
+                                     "reassign to 1~6 one motor at a time first)";
+            }
+            else
+            {
+                // 运行中掉线：线松 / 总线断 / 电机保护性失能后停止发帧
+                ANCN_ERROR("FSM") << "motor " << static_cast<int>(mid) << " feedback stale "
+                                  << age.count() << "ms (limit "
+                                  << feedback_timeout.count() << "ms) → Fault";
+            }
+            return;
         }
 
         MotorFeedback fb;
-        if (!driver_->ParseFeedback(raw.data(), raw.size(), &fb))
+        if (!driver_->ParseFeedback(mid, raw.data(), raw.size(), &fb))
         {
             continue;
         }
@@ -272,7 +314,7 @@ void MotorFsm::Tick()
 
             RecordFault(mid, ft);
             state_ = MotorFsmState::Fault;
-            std::cerr << "[MotorFsm] motor " << static_cast<int>(mid)
+            ANCN_ERROR("FSM") << "motor " << static_cast<int>(mid)
                       << " fault 0x" << std::hex << static_cast<int>(fb.status)
                       << " (" << StateName(state_) << " → Fault)" << std::dec << std::endl;
             return;
@@ -289,13 +331,13 @@ void MotorFsm::Tick()
             if (elapsed >= kEnableSettleTime)
             {
                 state_ = MotorFsmState::Enabled;
-                std::cout << "[MotorFsm] all motors enabled → Enabled" << std::endl;
+                ANCN_INFO("FSM") << "all motors enabled → Enabled" << std::endl;
             }
         }
         else if (elapsed > std::chrono::milliseconds(2000))
         {
             // 2 秒还没全部使能 → 故障
-            std::cerr << "[MotorFsm] Enable timeout (2s), not all motors enabled → Fault" << std::endl;
+            ANCN_ERROR("FSM") << "Enable timeout (2s), not all motors enabled → Fault" << std::endl;
             state_ = MotorFsmState::Fault;
         }
         break;
@@ -308,11 +350,11 @@ void MotorFsm::Tick()
         if (AllMotorsHaveBit(0x01, false))
         {
             state_ = MotorFsmState::Disabled;
-            std::cout << "[MotorFsm] all motors disabled → Disabled" << std::endl;
+            ANCN_INFO("FSM") << "all motors disabled → Disabled" << std::endl;
         }
         else if (elapsed > std::chrono::milliseconds(2000))
         {
-            std::cerr << "[MotorFsm] Disable timeout → Fault" << std::endl;
+            ANCN_ERROR("FSM") << "Disable timeout → Fault" << std::endl;
             state_ = MotorFsmState::Fault;
         }
         break;
@@ -323,7 +365,7 @@ void MotorFsm::Tick()
             // 设零位完成 → 重新发一帧使能保持使能态
             SendCommandFrames(0xFC);
             state_ = MotorFsmState::Enabled;
-            std::cout << "[MotorFsm] Zero done → Enabled" << std::endl;
+            ANCN_INFO("FSM") << "Zero done → Enabled" << std::endl;
         }
         break;
 
@@ -406,6 +448,11 @@ void MotorFsm::SendCommandFrames(uint8_t cmd_byte)
  *       这样在部分电机尚未上电或尚未回复时不会误判为已就绪。
  *       这是保守策略：宁可多等几个周期，也不能在电机未真正使能时就放行。
  *
+ * @note 这里同样使用 GetLatestFeedbackFresh() 而非 GetLatestFeedback()：
+ *       本函数只在 Enabling / Disabling 中被调用，若拿一帧陈旧数据去读 bit0，
+ *       会把"上次运行时的使能位"当成当前状态，导致状态机误判推进。
+ *       宽限沿用过渡期阈值 kStartupFeedbackTimeout。
+ *
  * @note 为什么这里不匹配 Count？
  *       简单地用 matched == motor_count_ 会在 motor_count_ == 0 时
  *       得到 0 == 0 → true，即"没有任何电机也算全部满足"，
@@ -425,13 +472,13 @@ bool MotorFsm::AllMotorsHaveBit(uint8_t bit_mask, bool set) const
     {
         uint8_t mid = motor_ids_[i];
         std::array<uint8_t, CanInterface::kFeedbackLen> raw{};
-        if (!can_->GetLatestFeedback(mid, &raw))
+        if (!can_->GetLatestFeedbackFresh(mid, &raw, kStartupFeedbackTimeout))
         {
-            continue;  // 未收到反馈，按未满足处理（保守）
+            continue;  // 没有新鲜反馈，按未满足处理（保守）
         }
 
         MotorFeedback fb;
-        if (!driver_->ParseFeedback(raw.data(), raw.size(), &fb))
+        if (!driver_->ParseFeedback(mid, raw.data(), raw.size(), &fb))
         {
             continue;  // 解析失败同样按未满足处理
         }

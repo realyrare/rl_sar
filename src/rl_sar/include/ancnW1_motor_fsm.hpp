@@ -15,7 +15,7 @@
  * 安全设计：
  *   - 使能前必须收到每个电机的 bit0=1 才进 Enabled
  *   - 任何电机出现 bit1~bit6 任一故障 → 立即进 Fault
- *   - 通信超时（>100ms 未收到反馈）→ 进 Fault
+ *   - 反馈超时（运行期 >20ms 未更新 / 过渡期 >200ms）→ 进 Fault
  *   - Fault 状态下不再发任何运行指令（防止故障电机被持续驱动）
  *
  * 依赖：
@@ -90,8 +90,20 @@ struct MotorFaultRecord
 class MotorFsm
 {
 public:
-    /// 通信超时阈值：超过此时间未收到反馈 → 报 CommTimeout 故障
-    static constexpr std::chrono::milliseconds kCommTimeout{100};
+    /// 运行期反馈超时：Enabled 状态下超过此时长没有新反馈 → 报 CommTimeout 故障
+    ///
+    /// @note 为什么是 20ms：控制周期 5ms（200Hz），20ms = 4 个周期。
+    ///       容得下偶发丢帧（CAN 抖动、单帧重传），又能在 4 个周期内发现掉线。
+    ///       原先的 100ms 意味着用 20 个周期的陈旧 q/dq 算力矩，真机上太晚：
+    ///       腿已经落到目标位置之下，控制器还在朝旧误差方向加力。
+    static constexpr std::chrono::milliseconds kFeedbackTimeout{20};
+
+    /// 过渡期反馈宽限：Enabling / Disabling / Zeroing 状态下使用
+    ///
+    /// @note 这些阶段电机可能刚上电、总线刚 `ip link up`，
+    ///       若同样用 20ms 会因上电瞬态误报故障，因此放宽到 200ms。
+    ///       一旦进入 Enabled（真正开始出力），立刻切回严格阈值。
+    static constexpr std::chrono::milliseconds kStartupFeedbackTimeout{200};
 
     /// 使能后稳定等待时间（手册 §3.3.1.1：使能后电机进入阻抗控制模式）
     static constexpr std::chrono::milliseconds kEnableSettleTime{50};

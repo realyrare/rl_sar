@@ -16,6 +16,11 @@
  *   - 后台线程持续接收，把每个电机 ID 的最新反馈写入槽位（覆盖式）
  *   - 主线程通过 GetLatestFeedback() 读取最新反馈（非阻塞）
  *   - 主线程调用 Send() 阻塞发送（CAN-FD 单帧 <1ms）
+ *
+ * 掉线检测：
+ *   - 每次写入槽位时记录 steady_clock 时间戳
+ *   - 上层用 GetLatestFeedbackFresh() / FeedbackAge() 判断反馈是否陈旧
+ *   - GetLatestFeedback() 只保证"曾经收到过"，不能用于控制环的健壮性判断
  */
 
 #ifndef ANCNW1_CAN_INTERFACE_HPP
@@ -23,6 +28,7 @@
 
 #include <atomic>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -126,10 +132,44 @@ public:
      * @return true=收到过该电机反馈，false=从未收到
      *
      * 注意：
-     *   - 不带时间戳检查；调用方应自行判断反馈是否新鲜
+     *   - **不判断新鲜度**：只要历史上收到过就返回 true，数据可能是几秒前的
+     *   - 控制环里判断"是否掉线"必须用 GetLatestFeedbackFresh() 或 FeedbackAge()
      *   - 多线程安全：使用 per-slot mutex 保护
      */
     bool GetLatestFeedback(uint8_t motor_id, std::array<uint8_t, kFeedbackLen> *out);
+
+    /**
+     * @brief 查询电机反馈的"年龄"（距最后一次收到反馈的时长）
+     * @param motor_id 电机 ID（1~16）
+     * @return 距今年长；**从未收到过**该电机反馈时返回 std::chrono::milliseconds::max()
+     *
+     * @note 为什么要有这个接口：
+     *       反馈槽位是"覆盖式"的，一旦写入就永久保留旧值。
+     *       线缆松脱/总线断开后，GetLatestFeedback() 仍会成功返回陈旧数据，
+     *       控制器就会拿着几秒前的 q/dq 继续闭环 —— 这是真机摔机的典型成因。
+     *       用时间戳判断"多久没更新"才能识别真正的掉线。
+     *
+     * @note 用 steady_clock 而非 system_clock：不受 NTP 校时跳变影响。
+     */
+    std::chrono::milliseconds FeedbackAge(uint8_t motor_id) const;
+
+    /**
+     * @brief 获取**新鲜**的电机反馈（年龄 ≤ max_age 才返回数据）
+     * @param motor_id 电机 ID（1~16）
+     * @param[out] out 12 字节反馈
+     * @param max_age 允许的最大陈旧时长（如 20ms）
+     * @return true=有数据且足够新；false=从未收到或已超时
+     *
+     * @note 控制环唯一应该使用的反馈读取接口：
+     *       返回 false 即意味着"这条腿的数据不可信"，必须走降级/故障流程。
+     */
+    bool GetLatestFeedbackFresh(uint8_t motor_id,
+                                std::array<uint8_t, kFeedbackLen> *out,
+                                std::chrono::milliseconds max_age,
+                                std::chrono::milliseconds *age_out = nullptr) const;
+
+    /// 接口名（日志用，如 can0/can1）
+    const std::string &Ifname() const { return ifname_; }
 
     /// 发送帧计数（调试用）
     uint64_t TxCount() const { return tx_count_.load(); }
@@ -158,9 +198,9 @@ private:
     struct FeedbackSlot
     {
         std::array<uint8_t, kFeedbackLen> data{};  /// 反馈内容
-        std::mutex mtx;                            /// 保护 data 与 fresh
+        mutable std::mutex mtx;                    /// 保护 data / fresh / ts（const 查询也要加锁）
         bool fresh = false;                        /// 是否收到过
-        std::chrono::steady_clock::time_point ts;  /// 最后更新时间（用于超时检测）
+        std::chrono::steady_clock::time_point ts{};/// 最后更新时间（超时检测的唯一依据）
     };
     FeedbackSlot feedbacks_[kMaxMotorId + 1];
 
@@ -168,6 +208,11 @@ private:
     std::atomic<uint64_t> tx_count_{0};
     std::atomic<uint64_t> rx_count_{0};
     std::atomic<uint64_t> error_count_{0};
+
+    /// 未知 CAN ID 的日志限流计数：只打印前几条实际 ID 就不再刷屏。
+    /// 用于上电自检 —— 若固件的反馈 ID 不是 1~6，帧会被静默丢弃，
+    /// 表现为"所有电机 never received"，不给实际 ID 就无从判断。
+    std::atomic<int> unknown_id_logs_{0};
 };
 
 }  // namespace ancn_w1

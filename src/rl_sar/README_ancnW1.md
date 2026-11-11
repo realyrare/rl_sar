@@ -21,12 +21,28 @@
 | `src/ancnW1_motor_fsm.cpp` | 485 | 使能/失能/设零位序列、故障检测 |
 | **小计** | **1748** | |
 
+**①-b IMU 驱动**（Hipnuc 串口协议，同样零 rl_sar 依赖 —— 详见 [§13.4](#134-imu-驱动hipnuc-超核电子rs-485-物理层)）
+
+| 文件 | 行数 | 职责 |
+|---|:--:|---|
+| `include/ancnW1_imu_hipnuc.hpp` | 130 | Hipnuc 帧协议常量、接口定义 |
+| `src/ancnW1_imu_hipnuc.cpp` | 470 | 串口接收线程、帧同步 + CRC16-CCITT、HI91/HI92 解析、安装角补偿 |
+
+**①-c 可观测性**（同样零 rl_sar 依赖，见 [§14](#14-日志与黑匣子可观测性)）
+
+| 文件 | 行数 | 职责 |
+|---|:--:|---|
+| `include/ancnW1_log.hpp` | 211 | 统一日志接口：时间戳/级别/落盘/限流/信号安全 |
+| `src/ancnW1_log.cpp` | 340 | 上述实现（每行 flush、32MB 轮转、重入保护） |
+| `include/ancnW1_blackbox.hpp` | 129 | 黑匣子接口（环形缓冲 + 故障导出） |
+| `src/ancnW1_blackbox.cpp` | 342 | 100Hz 降采样、故障后延迟导出、160 列 CSV |
+
 **② rl_sar 适配层**（对标 `rl_real_go2.cpp`）
 
 | 文件 | 行数 | 职责 |
 |---|:--:|---|
-| `include/rl_real_ancnW1.hpp` | 120 | 真机节点接口 |
-| `src/rl_real_ancnW1.cpp` | 594 | 装配层：`GetState` / `SetCommand` / `RobotControl` |
+| `include/rl_real_ancnW1.hpp` | 190 | 真机节点接口 |
+| `src/rl_real_ancnW1.cpp` | 1287 | 装配层：`GetState` / `SetCommand` / `RobotControl` / 可观测性 |
 | `fsm_robot/fsm_ancnW1.hpp` | 482 | RLFSM 4 个状态（Passive/GetUp/GetDown/RL） |
 | **小计** | **1196** | |
 
@@ -182,14 +198,16 @@ motor_id = joint_mapping[policy_idx] + 1
 | `fr_hip` | 3 | 4 | 5 |
 | `hr_wheel` | 15 | 15 | 16 |
 
-注意 **轮子不是最后的 motor 13~16**，而是 **4 / 8 / 12 / 16**（交错分布）。`GetState` 和 `SetCommand` 都按这个表做双向重排。
+注意 **轮子不是最后的 motor 13-16**，而是 **4 / 8 / 12 / 16**（交错分布）。`GetState` 和 `SetCommand` 都按这个表做双向重排。
 
-### 4.4 反馈解析的阈值（TODO）
+### 4.4 反馈解析的阈值（✅ 已按型号解析 —— 2026-11-10）
 
-`MotorDriver::ParseFeedback()` 目前用**硬编码的通用阈值**（±12.5 / ±65 / ±30）。
-原因：12 字节反馈帧里**不含电机 ID**，而速度/力矩阈值因型号而异（如腿 P85MAX-S 力矩 ±300、轮 W190-S 速度 ±200）。
+`MotorDriver::ParseFeedback()` 现在**按 `motor_id` 取 `MotorTypeConfig`** 再反映射，
+签名已改为 `ParseFeedback(motor_id, data, len, fb)`，三个调用点（`MotorFsm` 两处 + `GetState` 一处）都传入 ID。
 
-**BOM 确认后必须按 `motor_id` 取对应 `MotorTypeConfig` 重新解析**，否则轮子的速度反馈会被严重截断。
+原因：12 字节反馈帧里**不含电机 ID**，而速度/力矩阈值因型号而异。
+此前用固定 ±30 解析力矩 —— 对 P100MAX-S（±650 N·m）会把读数放大 **21.7 倍**，
+观测到的 `tau_est` 完全失真，且任何力矩保护判断都建立在错数值上。
 
 ### 4.5 MSGID 字节序有歧义
 
@@ -219,18 +237,26 @@ sudo ip link set can0 up type can bitrate 1000000 dbitrate 5000000 fd on
 sudo ip link set can0 txqueuelen 1000
 ```
 
-确认链路：
+确认链路（3 条总线都要起）：
 
 ```bash
+# 12 关节：2 条 CAN-FD
+sudo ip link set can0 up type can bitrate 1000000 dbitrate 5000000 fd on
+sudo ip link set can1 up type can bitrate 1000000 dbitrate 5000000 fd on
+# 4 轮毂：CANopen 经典 CAN
+sudo ip link set can2 up type can bitrate 1000000
+
 ip -details link show can0      # 应看到 fd、dbitrate 5000000
 candump -fd can0                # 应能看到 12 字节反馈帧刷屏
+candump -fd can1
+candump can2                    # CANopen：应看到 TPDO（0x180+node）
 ```
 
 启动：
 
 ```bash
 sudo ./cmake_build/bin/rl_real_ancnW1
-# 可选指定接口：CAN_IFACE=can1 sudo ./cmake_build/bin/rl_real_ancnW1
+# 总线名在 base.yaml 的 joint_can_ifs / wheel_can_if 里改，不再用环境变量
 ```
 
 终端按键沿用 rl_sar 统一约定：`0` 起立 / `1` RL 行走 / `9` 趴下 / `P` 急停。
@@ -239,49 +265,108 @@ sudo ./cmake_build/bin/rl_real_ancnW1
 
 ## 6. 待厂商确认的阻塞项
 
-### Q1. 关节型号 BOM
+> **2026-11-10 架构定型（Q2 已解决）**：
+> 4 个轮毂电机走 **CANopen**（独立总线，经典 CAN）；12 个关节电机走 **2 条 CAN-FD**
+> （每条 6 个）；IMU 走 **RS-485**。
+> - ✅ **Q2 关闭**：每条 CAN-FD 恰好 6 个电机 = 单帧 6 槽位，一帧装满，
+>   不存在"第 2 帧被同一批电机重复接收"。代码已重构为双总线（`kJointBusCount=2`，
+>   每条总线一套 `CanInterface` + `MotorFsm`），`base.yaml` 增加
+>   `joint_can_ifs` / `leg_motor_map`。
+> - ✅ **Q5 关闭**：单总线带宽需求从 4.8 Mbps 降到约 2.4 Mbps（6 电机/总线），裕量充足。
+> - Q3/Q4 只剩关节电机需要确认；轮毂节点 ID / 反馈由 CANopen 规范（CiA301/402）定义。
+> - ✅ **Q1 关节型号关闭**：12 个关节电机全部为 **P100MAX-S**（T ±650 N·m / KD_MAX 50 /
+>   V ±65 rad/s），已写入 `ConfigureMotorTypes()` 并按型号解析反馈（§4.4）。
+>   轮毂走 **CANopen**（can2）已确认；仍缺 EDS / 对象字典 / 缩放系数，清单见 Q6 —— 但不阻塞腿关节上电。
+> - **待实现**：CANopen 轮毂驱动（NMT → SDO 配 PDO → CiA402 使能 → RPDO 速度指令 /
+>   TPDO 反馈）。当前 `WheelCommandStub` 只告警不发帧，机器人只能站立不能行驶。
 
-手册阈值表（§3.3.4）里**没有 ±113 的档位**，而 `config.yaml` 的 `torque_limits` 腿写的是 `113`（从 Isaac URDF 抄的）。
+### Q1. ✅ 关节型号 BOM（已确认 —— 2026-11-10）
+
+**答复**：12 个腿关节全部为 **P100MAX-S**。4 个轮毂电机走 can2 的 **CANopen**（已确认），
+不经本私有协议，故不阻塞腿关节上电；但其**型号、EDS / 对象字典、机械参数**仍未提供，
+CANopen 驱动暂时无法进入实现阶段（缺什么见 Q6）。
+
+手册 §3.3.4 阈值表：
 
 | 型号 | T_MAX | KD_MAX | V_MAX |
 |---|---:|---:|---:|
 | P55 / P65 / P65MAX-S | 30 / 50 / 100 | 5 | ±65 |
 | P85MAX-S | 300 | **50** | ±65 |
-| P100MAX-S | 650 | **50** | ±65 |
+| **P100MAX-S（本项目腿关节）** | **650** | **50** | **±65** |
 | W110-S / W150-S | 30 | 5 | ±300 |
 | W190-S | 50 | 5 | ±200 |
 
-**必须问**：12 个腿关节 + 4 个轮子分别什么型号？
-拿到后马上改两处：`ConfigureMotorTypes()` 的阈值表、`ParseFeedback()` 的解析阈值。
+**已落地**：
+- `ConfigureMotorTypes()`：can0 / can1 的 id 1-6 设为 `t = ±650`、`kd_max = 50`、`v = ±65`、`kp_max = 500`、`p = ±12.5`；
+- `ParseFeedback()` 改为**按电机 ID 取阈值**（新增 `motor_id` 参数），此前用固定 ±30 解析力矩，对 P100MAX-S 会把读数放大 21.7 倍；三个调用点（FSM 两处 + `GetState` 一处）均已传入 ID。
 
-> 在 BOM 确认前**不要通电**：限幅大于电机实际能力会触发过流故障（手册 bit2），有损坏风险。
+**⚠ 关键区分 —— 两个"力矩上限"不要混**：
 
-### Q2. 🔴 16 个电机如何寻址（最高优先级）
+| 层次 | 数值 | 位置 | 作用 |
+|---|---:|---|---|
+| 电机能力（协议映射区间） | 650 N·m | `ConfigureMotorTypes()` | 16 位原始值 ↔ 物理量的换算区间；下发前 clamp 上限 |
+| 机构 / 训练 effort 限幅 | 113 N·m | `base.yaml`、`config.yaml` 的 `torque_limits` | 策略输出 clamp，与 Isaac 训练时的 URDF effort 一致 |
 
-**这是当前最大的架构不确定性。**
+**113 不要改成 650**：那等于把训练时的 effort 限制放开 5.7 倍，策略会输出远超训练分布的力矩，直接失去平衡。真实下发力矩永远由 113 先截断，650 只是协议层不会被误判超范围。
 
-手册 §3.2.2 规定单帧最多 **6 个槽位**，且帧内**没有任何字段标识"这是第几组"**。但 ancnW1 有 **16 个电机**。
+> 仍待确认：4 个轮毂电机型号（若将来也走本私有协议，按 W 系列补 V/T/KD_MAX）。
 
-`MotorFsm::SendCommandFrames()` 已实现"每 6 个一组 + MSGID 递增"的发送逻辑，
-**但若 16 个电机挂在同一条 CAN 总线上，第 2、3 帧会因为字节布局完全相同而被同一批电机重复接收**——电机 7~16 收不到使能/失能指令。
+### Q2. ✅ 16 个电机如何寻址（已解决 —— 2026-11-10 架构定型）
 
-需要厂商答复二选一：
+**原问题**：手册 §3.2.2 规定单帧最多 6 个槽位，且帧内无"第几组"标识；
+若 16 个电机挂同一条 CAN 总线，第 2、3 帧会被同一批电机重复接收，电机 7-16 收不到指令。
 
-1. **拆多条 CAN 总线**（如 6+6+4，每条独立 socket）→ 需要改 `CanInterface` 支持多接口
-2. **提供 CANID 重映射机制**，让 16 个电机分时占用 1~6 槽位 → 需要额外指令
+**解决方案（厂商规划）**：12 个关节电机拆 **2 条 CAN-FD**（每条 6 个），
+4 个轮毂走 **CANopen** 独立总线。每条 CAN-FD 恰好 6 电机 = 单帧 6 槽位装满，
+一帧即全部，寻址问题从架构上消除。
 
-### Q3. CANID 重设方式
+**代码已落地**：
+- `RL_Real_AncnW1` 改为 `can_fd_[2]` + `motor_fsm_[2]`，`kJointBusCount = 2`；
+- `AssembleRunFrames()` 每条总线组一帧（6 槽位），不再有 3 帧 16 电机的旧逻辑；
+- `MotorFsm` 每条总线实例化一次，`SetMotorIds({1..6})`；
+- `base.yaml` 新增 `joint_can_ifs` / `leg_motor_map`（policy → [总线, ID]）。
+- 轮毂 CANopen 驱动待实现，当前 `WheelCommandStub()` 只告警不发帧。
 
-出厂默认全部是 `0x03`，手册**没给出重设指令**。需确认走上位机配置工具还是别的协议。
+**已明确**：电机 ID 出厂全 `0x03`，需用厂商工具**逐个**改成 1-6（流程与风险见 Q3）；
+反馈帧 CAN ID 即电机 ID（手册 §3.2.1 已明确，见 Q4）。
 
-### Q4. 反馈帧的 CAN ID
+### Q3. ✅ CANID 分配与重设（已解决 —— 2026-11-10）
 
-手册只说反馈是 12 字节，没说用什么 CAN ID：
+**答复**：出厂 CANID 全部是 `0x03`，可用厂商工具自行设置。
 
-- 若是**电机自身 ID** → 16 个不同 ID 的反馈帧
-- 若复用下发帧 ID → 负载小得多
+**目标分配**：can0 上 id 1-6、can1 上 id 1-6、can2 上 CANopen 节点 1-4，
+逐关节排列见 `base.yaml` 的「与厂商配置的对照」表，与 `leg_motor_map` / `wheel_node_ids` 一致。
 
-当前 `CanInterface::ReceiveLoop()` 按 **"CAN ID 即电机 ID"** 解析，待确认。
+**烧录流程 —— 必须逐个来，不能整排一起上**：
+
+1. 总线上**只接一个电机**（其它全部断开），上电，`candump can0` 应看到 `can_id = 003`；
+2. 用厂商工具把它改成目标 ID，并确认回读成功；
+3. 断电，贴上标签（写清 总线 + ID + 关节名，例如 `can0 / 1 / fl_hip`），接下一个；
+4. 全部改完再整排接回；上电后 `candump can0` 应看到 `001`~`006` 各一帧。
+
+> ⚠ **为什么必须逐个**：出厂全是 `0x03`。若 6 个电机一起挂上去改 ID，工具发出的
+> "设置 ID" 指令会被 6 个电机同时执行，它们会一起变成同一个新 ID，等于全乱重来。
+> 更糟的是错号后无法区分谁是谁，只能全部拆下来重新逐个烧。
+
+**一致性检查**：改完 ID 后，反馈帧的 CAN ID 是否也随之为 1-6 —— 这就是 Q4
+（代码目前假设"反馈帧 CAN ID = 电机 ID"）。`candump can0` 一看即知：若反馈仍是 `003`，
+说明固件不随 ID 变，`CanInterface::ReceiveLoop()` 的解析逻辑必须改。
+
+### Q4. ✅ 反馈帧的 CAN ID（手册 §3.2.1 已明确）
+
+手册 §3.2.1：主站 CANID = `0x00`，**从站 CANID = `0x01`~`0x06`** —— 即反馈帧 ID 就是电机 ID。
+`CanInterface::ReceiveLoop()` 正是按此实现（取 `can_id & 0xFF` 当电机编号）。
+
+两个直接后果：
+
+1. **改 ID 之前全是 `0x03` 时**，6 个电机的反馈会互相覆盖同一个 slot 3 ——
+   症状是"3 号位有数据但数值乱跳，其余 5 个 never received"。这本身就是
+   "ID 还没烧录"的判据；
+2. 若某批固件行为不一致（仍固定发 `0x03` 之外的东西），会被两处日志兜住：
+   `motor N feedback never received`（落在 1-16 内但错位）或
+   `rx frame can_id=0x... does not map to a motor id`（超出 1-16）。
+
+台架上 `candump can0` 抽验一次即可，**不作为阻塞项**。
 
 ### Q5. 反馈频率与总线带宽
 
@@ -295,8 +380,54 @@ sudo ./cmake_build/bin/rl_real_ancnW1
 
 ### Q6. 通信超时保护
 
+拆成两件事：一件主机侧必须自己做（已实现），一件只能问厂商（仍未答复）。
+
+**① 主机侧：反馈掉线检测 —— 已实现**
+
+原先 `GetLatestFeedback()` 只保证"曾经收到过"：反馈槽位是覆盖式缓存，
+一旦写入就永久保留，掉线后依然返回 true。结果是**运行中拔线永远发现不了**，
+控制器拿着几百毫秒前的 `q/dq` 继续闭环——腿已经越过目标位置，力还在往旧误差
+方向加，是典型的摔机成因。
+
+现已引入时间戳判据：
+
+| 接口 / 常量 | 值 | 说明 |
+|---|---|---|
+| `CanInterface::FeedbackAge()` | — | 距最后一帧的时长；从未收到返回 `milliseconds::max()` |
+| `CanInterface::GetLatestFeedbackFresh()` | — | 超过 `max_age` 一律返回 false，控制环唯一应使用的读接口 |
+| `MotorFsm::kFeedbackTimeout` | **20 ms** | Enabled 状态阈值 = 4 个控制周期（200Hz） |
+| `MotorFsm::kStartupFeedbackTimeout` | **200 ms** | Enabling / Disabling / Zeroing 过渡态宽限，避免上电瞬态误报 |
+
+超时 → `MotorFault::CommTimeout` + 进 `Fault`，`SetCommand()` 随即停发运行帧。
+Fault 锁定后 Tick 不再重复检测：既避免 200Hz 刷日志，也避免首因（如过流）
+被后续必然出现的 CommTimeout 覆盖。恢复需人工 `ClearFault()`。
+
+**② 电机侧：指令中断后是否自动停机 —— 仍需厂商确认**
+
 手册未提及：指令中断多久后电机自动停止？
 **这决定要不要额外加 MCU 看门狗。** 若电机无内置超时保护，主机卡死时电机会保持最后的力矩指令——有失控风险。
+注意主机侧只能覆盖"反馈断了"这一种；"主机自己卡死/进程被抢占"必须靠电机固件超时或外部看门狗兜底。
+
+---
+
+### Q6. CANopen 轮毂驱动待补信息（阻塞实现）
+
+**已确认**：轮毂走 can2 的 CANopen，节点 1-4，与腿的私有协议完全隔离（不共用 `MotorDriver`）。
+**仍缺**：以下任一项缺失，都无法把"策略输出的 rad/s"变成正确的电机指令。
+
+| # | 需要 | 为什么必须 |
+|---|---|---|
+| 1 | EDS 文件 / 对象字典 | 确认是标准 CiA402（0x6040/6041/6060/6061/606C/60FF/6064/6077）还是厂商自定义索引；非标准只能照 EDS 写 |
+| 2 | PDO 映射（0x1600 / 0x1A00） | 决定 8 字节帧里怎么塞目标速度、怎么取实际速度与力矩。没有 PDO 就只能靠 SDO 轮询，200 Hz 下不可行 |
+| 3 | 速度单位与减速比 | 0x606C/0x60FF 通常是 rpm 或"输出轴 rpm"，而策略要 rad/s。系数错 → 转速差一个固定比例（此前 `action_scale` 轮子写 20 而非 5.0，就出现过 4 倍转速抖动） |
+| 4 | 轮半径 | 若厂商给的是线速度 m/s，需 ÷r 换成 rad/s；观测换算同样要用 |
+| 5 | 使能时序 | 是否需要写 0x6060 = 3（速度模式）、故障复位怎么写、是否需要 SYNC(0x80) 触发 PDO |
+| 6 | TPDO 周期 | 周期发送还是事件触发；决定换成实驱动后"陈旧帧"的判定阈值 |
+
+**可以先做的部分**：socketcan 的 CANopen 帧收发、NMT 启动、SDO 加速传输、CiA402 状态机骨架
+都能按标准规范先写，对象索引与缩放系数全做成 `base.yaml` 可配 —— EDS 到了只改配置、不动代码。
+
+> ⚠ 在**缩放系数与 PDO 布局**未定之前不要上电转轮子：0x60FF 的映射或单位错一格，轮子会按错误的倍率全速转。
 
 ---
 
@@ -304,12 +435,16 @@ sudo ./cmake_build/bin/rl_real_ancnW1
 
 | 项 | 位置 | 说明 |
 |---|---|---|
-| **IMU 未接线** | `InitImu()` / `UpdateImuData()` | 桩实现返回单位四元数 + 零角速度。**观测里的 `ang_vel` 和 `gravity_vec` 全为 0，策略会立刻跑飞**。必须先把 IMU 接到 RK3588（SPI/I2C）并替换这两个函数 |
-| 反馈阈值未按型号 | `ParseFeedback()` | 见 §4.4 |
-| `torque_limits` 待改 | `policy/ancnW1/robot_lab/config.yaml` | 113 → 按 BOM 的真实 T_MAX |
+| **IMU 仅台架未上机** | `InitImu()` / `UpdateImuData()` | Hipnuc RS-485 驱动已实现（HI91/HI92 + CRC16 + 安装角补偿），但**从未在真机上验证过波特率/安装角/共地**。串口打不开时仍会退化为桩（单位四元数 + 零角速度），日志会提示 `imu: STUB (observations wrong)` |
+| ✅ 反馈阈值已按型号 | `ParseFeedback()` | 已改为按 `motor_id` 取阈值，见 §4.4 |
+| 黑匣子未在真机验证 | `ancnW1_blackbox.cpp` | 逻辑已用离线桩验证（160 列、环形覆盖顺序、故障前后分段），真机上尚未跑过
+| `torque_limits` 保持 113 | `base.yaml` / `config.yaml` | **不要**按电机 T_MAX 改成 650：113 是 URDF 机构/训练 effort 限幅，650 是电机能力，两者分层，见 §6 Q1 |
 | `step_wheel_kp` 待改 | `policy/ancnW1/base.yaml` | 15.0 → 0.0 |
 | FSM 缺 3 个状态 | `fsm_ancnW1.hpp` | base.yaml 有 `jitter` / `step_in_place` / `step_turn` 配置，但 FSM 只实现了 4 个核心状态 |
-| 轮子位置反馈跳变 | `GetState()` | 手册 §2.2：轮毂电机不支持绝对位置记忆，上电时 `q` 会跳变。当前策略不观测轮子位置（`action_scale` 轮予 fù 项已置 0），暂不影响，但字段仍填了 0 |
+| 轮子位置反馈跳变 | `GetState()` | 手册 §2.2：轮毂电机不支持绝对位置记忆，上电时 `q` 会跳变。当前策略不观测轮子位置（`action_scale` 轮位置项已置 0），暂不影响，但字段仍填了 0 |
+| ✅ default_dof_pos 已归零 | `base.yaml` | 2026-11-11 解决：确认 base.yaml 的 0.6/-1.0 是 m20 残留（FSM GetUp 注释 + config.yaml 训练记录都指向全 0，且该符号体系对 ancnW1 **反向**）。已改回全 0 并重写注释。若训练侧 init_state.joint_pos 将来有变，base.yaml / config.yaml / fsm 注释三处需同步 |
+| CANID 出厂 0x03 未烧录 | 硬件 | 12 个腿关节需用厂商工具**逐个**改成 1-6，流程与风险见 §6 Q3。未烧录时整排上电 = 6 路反馈挤进同一个 slot 3 |
+| 电机侧指令超时未确认 | 厂商固件 | 指令中断后电机是否自动停机仍未确认（§6 ②）；若固件无内置超时，主机卡死时电机保持最后力矩指令，需外部看门狗兜底 |
 | 无硬件闭环验证 | 全部 | 从未在真电机上运行过，首次上电建议先**卸掉轮子、架空机身、限幅降到 10%** |
 
 ---
@@ -371,7 +506,7 @@ ancnW1 **没有厂商 SDK**，所以 §1 分组①那 1748 行是我们自己写
 
 对照用的数字：
 
-> 有 SDK 的机器人，适配层是 **321~478 行**；
+> 有 SDK 的机器人，适配层是 **321-478 行**；
 > ancnW1 的适配层 **594 行**，量级相当 —— 说明胶水层没臃肿；
 > 多出来的 **1748 行**，正是本该厂商提供的部分。
 
@@ -386,7 +521,7 @@ ancnW1 **没有厂商 SDK**，所以 §1 分组①那 1748 行是我们自己写
    配置（如 `torque_limits`、`fixed_kp`）必须由适配层读好后，**以结构体或函数参数传进来**。SDK 层一旦出现 `params.Get<...>()`，就绑死 rl_sar 的配置体系。
 
 3. **不许出现 RL 概念**
-   SDK 层只认 `motor_id`（1~16 物理编号），不知道 policy 顺序、不知道 action / observation。`policy ⇄ physical` 的重排属于适配层（见 §4.3）。
+   SDK 层只认 `motor_id`（1-16 物理编号），不知道 policy 顺序、不知道 action / observation。`policy ⇄ physical` 的重排属于适配层（见 §4.3）。
 
 4. **日志只用 `std::cout` / `std::cerr`**
    不要用 rl_sar 的 `LOGGER::*`。统一用 `[CanInterface]` / `[MotorDriver]` / `[MotorFsm]` 前缀。
@@ -456,7 +591,7 @@ Windows PC                              RK3588
 
 真正理由是两条：
 
-1. **CPU 开销** —— 16 关节浮点打成 JSON 要逐个转字符串（每个约 10~12 字符），加 key 名后整帧膨胀到 2~3 KB，是二进制的 5~8 倍。200Hz 下 RK3588 的 ARM 核持续序列化、对端持续字符串解析，这部分开销实打实抢控制线程 CPU。
+1. **CPU 开销** —— 16 关节浮点打成 JSON 要逐个转字符串（每个约 10-12 字符），加 key 名后整帧膨胀到 2-3 KB，是二进制的 5-8 倍。200Hz 下 RK3588 的 ARM 核持续序列化、对端持续字符串解析，这部分开销实打实抢控制线程 CPU。
 2. **浮点精度** —— `float32 → 十进制文本 → 解析回 float32` 会丢精度，除非用 `%.9g`（又把空间代价拉回来）。关节角度、力矩进了 RL 观测会被放大。
 
 没用 protobuf 是因为要引入第三方库与 `.proto` 编译步骤，对这个固定布局偏重；没用 ROS topic 是因为上位机是 Windows C# 不跑 ROS。
@@ -477,7 +612,7 @@ crc16 = CRC16-Modbus，覆盖 [magic .. payload] 全部字节
 字节序 = 统一小端（与电机 CAN 协议一致；C# BinaryWriter/BinaryReader 默认即小端，无需反转）
 ```
 
-命令字**按方向分区**：`0x01~0x0F` = 桥接→上位机，`0x10~0x1F` = 上位机→桥接。好处是对端收到非本方向区间的命令字可直接判为异常帧，不必等到业务层才发现"方向搞反"。
+命令字**按方向分区**：`0x01-0x0F` = 桥接→上位机，`0x10-0x1F` = 上位机→桥接。好处是对端收到非本方向区间的命令字可直接判为异常帧，不必等到业务层才发现"方向搞反"。
 
 | 命令字 | 方向 | payload | 说明 |
 |---|---|:--:|---|
@@ -524,32 +659,176 @@ C# 不调用时应当完全无感，真正要防的是"连上之后上位机崩�
 | 模块 | 状态 | 说明 |
 |---|---|---|
 | CAN-FD 通信 `can_interface` | ✅ 完成 | 已修 busy-loop 隐患（错误分支加退避休眠） |
-| 协议编解码 `motor_driver` | ✅ 完成 | 组帧 / 解析 / 单位换算已验证 |
+| 协议编解码 `motor_driver` | ✅ 完成 | 组帧 / 解析 / 单位换算已验证；反馈按电机型号取阈值（§4.4），未知 CAN ID 有诊断日志 |
 | 使能状态机 `motor_fsm` | ✅ 完成 | 已修 `AllMotorsHaveBit` 空集误判 |
-| RL 适配层 `rl_real_ancnW1` | ✅ 完成 | 594 行，含 Kp 透传修正（见 §4.1） |
+| RL 适配层 `rl_real_ancnW1` | ✅ 完成 | 含 Kp 透传修正（见 §4.1） |
 | RLFSM 四状态 `fsm_ancnW1` | ✅ 完成 | Passive / GetUp / GetDown / RL |
 | 构建集成 | ✅ 完成 | `./build.sh -m rl_real_ancnW1` 通过 |
-| 注释密度 | ✅ 达标 | 9 个文件均 38%~52% |
+| IMU（Hipnuc 串口） | ✅ 代码完成 | 2026-11-10：HI91/HI92 解析 + CRC16 + 安装角补偿，见 §13.2 |
+| 兜底安全看门狗 | ✅ 代码完成 | 2026-11-10：NaN / IMU 失联 / 翻倒 / RL 心跳 → 阻尼缓降，见 §13.1 |
+| 日志 / 黑匣子 | ✅ 代码完成 | 2026-11-10：统一时间戳日志 + 160 列故障快照 CSV + 5s 统计，见 §14；离线桩已验证，真机未跑 |
+| height_scan（真机） | ⏸ 第一阶段恒 0 | 平地闭环可用（config.yaml 有说明）；第二阶段接深度相机 |
 | TCP 协议文件 | ⏸ 搁置 | 孤儿文件，见 §10 |
 | SDK 抽离 | ⏸ 待触发 | 见 §9.5 |
-| **硬件闭环验证** | ❌ **未做** | **从未上电** |
-| IMU | ❌ 桩实现 | 观测 `ang_vel` / `gravity_vec` 全零，策略必崩 |
-| `torque_limits` = 113 | ⚠️ 存疑 | 手册无此档位，需按 BOM 改 |
-| 16 电机寻址 | ⏸ 阻塞 | Q2 未答复 |
+| CANID 烧录 | ❌ **未做** | 出厂全 0x03，需逐个烧成 1-6（Q3），台架第一件事 |
+| `default_dof_pos` | ✅ 已修复 | 2026-11-11 确认 m20 残留并归零（与训练 / 仿真 / FSM 一致），见 §7 |
+| **硬件闭环验证** | ❌ **未做** | **从未上电**；IMU / 相机待硬件到手 |
+| `torque_limits` = 113 | ✅ 正确 | 机构/训练 effort 限幅，与 P100MAX-S 的 650 N·m 电机能力是两层，**不要合并**（§6 Q1） |
+| 关节电机寻址 | ✅ 架构已解 | 12 关节拆 2 条 CAN-FD（6+6），每条一帧装满；代码已重构为双总线 |
+| CANopen 轮毂驱动 | ❌ 未开始 | 需新增：NMT / SDO 配 PDO / CiA402 使能 / RPDO 速度 / TPDO 反馈；当前 `WheelCommandStub` 只告警不发帧。**卡在 EDS/对象字典**，见 Q6 |
 
-**结论**：链路约 90%，闭环验证 0%。严格来说 sim2real 适配**尚未完成** —— 直到有一帧真实反馈进来、且 policy 输出能驱动电机为止。
+**结论**：代码链路约 95%，闭环验证 0%。严格来说 sim2real 适配**尚未完成** —— 直到有一帧真实反馈进来、且 policy 输出能驱动电机为止。
 
 ---
 
 ## 12. 后续启用清单（按依赖顺序）
 
-1. **拿到厂商答复**（Q1/Q2/Q3/Q4，见 §6）
-   → Q2 若要求拆多 CAN 总线，需重写 `motor_driver` 分帧逻辑并增加 socket
-2. **接 IMU**（SPI/I2C → RK3588），替换 `InitImu()` / `UpdateImuData()`
-   → 这是比电机协议更早的硬阻塞，不解决则策略无法运行
-3. **按 BOM 改 `torque_limits`**；`base.yaml` 的 `step_wheel_kp: 15.0 → 0.0`
-4. **台架试验**：卸轮子、架空机身、限幅降到 10%
-   → 先验单关节使能 / 阻抗，再整机上电
+1. ~~拿到厂商答复~~（Q1 / Q2 / Q3 / Q4 已关闭；Q6 缺 EDS，见 §6）
+   → 剩余前置动作：用厂商工具**逐个**烧录 CANID 为 1-6（Q3 的流程）
+2. ~~接 IMU~~ ✅ 驱动已写完（Hipnuc 串口协议）；剩硬件接线 + 一次性模块配置（`SERIALCONFIG 460800` + `LOG HI91 ONTIME 0.002` + `SAVECONFIG`，见 base.yaml 注释）
+3. ~~按 BOM 改 `torque_limits`~~ → 已确认**保持 113**（电机能力 650 是另一层，见 §6 Q1）；`base.yaml` 的 `step_wheel_kp: 15.0 → 0.0`
+4. ~~核对 `default_dof_pos`~~ ✅ 2026-11-11 已归零（m20 残留，见 §7）+ **台架试验**：卸轮子、架空机身、限幅降到 10%
+   → 先验单关节使能 / 阻抗，再整机上电；看门狗触发/复位（按 5）也要在此阶段实测
 5. **sim2real 调参**：`config.yaml` 的 `rl_kp` / `rl_kd` / `action_scale`
-6. （可选）**启用 TCP 上位机**：补 `ancnW1_tcp_bridge.{hpp,cpp}` 本体 + CMake，实现 §10.5 三条保护
-7. （可选）**SDK 抽离**：按 §9.5 挪到 `library/thirdparty/robot_sdk/ancnw1/`
+6. **第二阶段 height_scan**：深度相机 → 17×11 网格采样 → 填 `obs.height_scan`（基准 = 相对机体高度 + 0.537，clip ±1；详见 config.yaml height_scan 段注释）
+7. （可选）**启用 TCP 上位机**：补 `ancnW1_tcp_bridge.{hpp,cpp}` 本体 + CMake，实现 §10.5 三条保护
+8. （可选）**SDK 抽离**：按 §9.5 挪到 `library/thirdparty/robot_sdk/ancnw1/`
+
+---
+
+## 13. 兜底安全设计（底软）
+
+### 13.1 分层兜底：策略崩了不能砸地
+
+**核心原则：绝不用"直接失能"兜底。** 失能 = 关节零力矩 = 机身自由落体砸地，
+对自身结构、地面、周围人员都是硬冲击。正确做法是**阻尼缓降**：
+`tau = -kd·dq`，方向恒对抗当前速度，机器人柔性瘫下 —— 软着陆。
+
+| 层 | 触发条件 | 动作 | 状态 |
+|---|---|---|---|
+| L0 电机层（厂商侧） | 过流/超温/通信超时（**Q6 未答复**） | 电机自保护 | ⏸ 待确认 |
+| L1 电机通信层 `MotorFsm::Tick` | 使能超时 2s / 零位超时 / 状态码故障位 | 进 Fault，不再发运行指令 | ✅ 已有 |
+| L2 限幅 | `clip_actions` ±18.85 / `torque_limits` / 输出幅度 | 硬截断 | ✅ 已有 |
+| **L3 策略层看门狗** `CheckSafety()` | 四类崩溃（见下） | **阻尼缓降**，按 5 复位 | ✅ 2026-11-10 |
+
+### 13.2 L3 看门狗的四类触发条件
+
+| # | 条件 | 判定依据 | 阈值 |
+|---|---|---|---|
+| ① | NaN/Inf | `robot_state` 的 q/dq、`robot_command` 的 q/dq/tau 含非有限值 | 立即触发 |
+| ② | IMU 失联 | `AncnW1HipnucImu::MsSinceLastFrame()` 超时 | >300ms |
+| ③ | 机身翻倒 | 机体系重力 z 分量 \|gz\|=cosθ（QuatRotateInverse） | \|gz\|<0.5（倾角>60°）持续 200ms |
+| ④ | RL 心跳丢失 | `RunModel`（50Hz）最近推理时刻超时 | >300ms（丢 15 个周期） |
+
+设计原则：**宁可误触发缓降，不可漏触发砸地。**
+
+### 13.3 触发后的行为与恢复
+
+1. `EngageSafety()` 打印 `⚠ SAFETY ENGAGED: <原因>`（一次性）；
+2. 此后每 200Hz tick，`OverwriteToDampingCommand()` 在 `SetCommand` 之前覆盖指令：
+   - 腿：kp=0、tau = -fixed_kd·dq（base.yaml 的 fixed_kd=2.0，dq=5rad/s → 10N·m 合理）
+   - 轮：速度指令归零（电机内部速度环刹车）
+   - 每 2s 打印一次 `[ancnW1] SAFETY damping descent active — press 5 to release`
+3. **恢复**：按键盘 `5`（空闲键位，不与 0/1/2/3/4/9 状态键冲突）解除安全态，
+   FSM 在下一次状态键按下时正常接管（按 0 → GetUp 重新起身）。
+   恢复时机由操作者判断 —— 机器人缓降到位后再按。
+
+### 13.4 IMU 驱动（Hipnuc 超核电子，RS-485 物理层）
+
+- 协议：《指令与编程手册 imu_cum_cn Rev 1.2》，CH0X0/HI04/HI12/HI13/HI14/HI50 系列
+- 帧格式 `5A A5 | len(2B LSB) | CRC16(2B LSB) | payload`；CRC16-CCITT（poly 0x1021）
+- HI91 浮点帧（76B，默认）/ HI92 整型帧（48B），单位换算见 `ancnW1_imu_hipnuc.hpp` 头注释
+- RS-485 半双工：驱动 `O_RDONLY` 只收不发，无方向切换问题；
+  一次性配置（`SERIALCONFIG 460800` + `LOG HI91 ONTIME 0.002` + `SAVECONFIG`）
+  用 PC + USB-RS485 适配器发给模块
+- 布线：A/B 双绞 + 120Ω 端接（短线可省）；**必须共地**，否则 `bad_frame_count_` 持续增长
+- 自检：启动 300ms 内无帧 → `no frame received` 告警；运行期 >200ms 无更新 → `data stale` 告警
+
+### 13.5 height_scan 真机数据来源（两阶段）
+
+- **第一阶段（当前）**：恒 0 = 平地语义（`InitObservations` 初始化后无人更新）。
+  m20 实测确认本 checkpoint 的基准是"世界绝对高度、平地 ≈ 0"，
+  零填充恰是平地的正确观测值，**平地闭环无需重训**。
+  边界：策略看不到真实地形，上台阶/斜坡必踩空。
+- **第二阶段**：深度相机（30fps，USB3）→ 深度图反投影 → 剔除自遮挡 → 外参变换到机体系
+  → 按 GridPatternCfg(0.1, [1.6, 1.0]) 采样 17×11 网格 → 每格取最低点
+  → 基准换算 = 相对机体高度 + 标称站立高度 0.537（无需全局定位）→ clip ±1。
+  建议做成独立 `ancnW1_height_scan_camera.{hpp,cpp}`，处理压在 10ms 内
+  （直接在深度图上按网格投影采样，不做全量点云）。
+
+---
+
+## 14. 日志与黑匣子（可观测性）
+
+### 14.1 三层设计
+
+| 层 | 产物 | 采样/触发 | 用途 |
+|---|---|---|---|
+| **L1 事件日志** | `logs/ancnW1_<时间戳>.log` | 事件驱动 | 人看：状态转移、故障、限流告警 |
+| **L2 黑匣子** | `logs/blackbox_<时间戳>_<原因>.csv` | 100Hz 采样，**仅故障/退出时落盘** | 机器看：故障前后全量时序 |
+| **L3 周期统计** | 同一日志文件里的 `[STATS]` 行 | 每 5s | 预警：丢帧率、反馈年龄、周期抖动 |
+
+日志格式（终端带颜色，文件纯文本）：
+
+```
+2026-11-10 14:32:01.234 [WARN ] [CAN] bus0 (can0) send failed, err_count=17
+└──── 墙上时间(毫秒) ────┘ └级别┘ └模块┘ └──────── 内容 ────────┘
+```
+
+模块标签：`ROBOT` 装配层 / `FSM` 电机状态机 / `CAN` 总线 / `IMU` / `BB` 黑匣子 /
+`STATS` 统计 / `MAIN` 进程。
+
+- 每行写完立即 flush —— 崩溃/断电时最后几行不会丢在缓冲区里，而那恰恰是最需要的
+- 单文件 32MB 自动轮转（`ancnW1_<时间>_1.log`）
+- 200Hz 路径上的告警**一律走限流宏**（`ANCN_WARN_EVERY`），否则一旦出错就是
+  每秒数百行，写盘开销反过来加剧控制周期抖动
+- 信号处理函数只用 `write()`（async-signal-safe），日志器内部还有重入保护，
+  避免"Ctrl+C 按下没反应"（信号打断持锁线程导致死锁）
+
+### 14.2 启动快照
+
+启动时打印一次（`LogStartupSummary()`），是接线核对的第一手证据：
+
+- 关节数（腿/轮）、每条总线的接口名与开关状态
+- `map policy[i] -> canN motor M` 共 12 行 —— **换线后先看这 12 行**
+- 反馈超时阈值（运行期 20ms / 过渡期 200ms）、电机阈值占位值、IMU 端口与波特率
+
+### 14.3 黑匣子 CSV 列定义
+
+宽表、固定 160 列（16 关节；轮毂未实现时补 0），pandas / Excel 直接读：
+
+| 列 | 含义 |
+|---|---|
+| `t_ms` | 单调时钟毫秒（算间隔，不受校时影响） |
+| `wall_ms` | 墙上时钟毫秒（与视频/外部日志对齐） |
+| `after_trigger` | 1 = 故障之后（含当拍），0 = 故障之前 |
+| `safety` | 1 = 安全看门狗已触发（阻尼缓降中） |
+| `fsm0` / `fsm1` | 两条总线电机状态机：0 Disabled / 1 Enabling / 2 Enabled / 3 Disabling / 4 Zeroing / 5 Fault |
+| `quat_w,x,y,z` | 姿态四元数（w 在前） |
+| `gyro_x,y,z` | 机体系角速度 rad/s |
+| `accel_x,y,z` | 机体系加速度 m/s² |
+| `jN_q` `jN_dq` `jN_tau_est` | 关节 N 的反馈：位置 rad / 速度 rad/s / 力矩 N·m |
+| `jN_q_cmd` `jN_dq_cmd` `jN_kp` `jN_tau_cmd` | 下发给关节 N 的指令 |
+| `jN_status` | 电机状态字节：bit1 过压 / bit2 过流 / bit3 过温 / bit4 过速 / bit5 编码器 / bit6 欠压 |
+| `jN_age_ms` | 反馈年龄；**65535 = 从未收到该电机反馈** |
+
+`N` 为 policy 顺序 0-15（0-11 腿，12-15 轮）。出现 `nan` 说明策略输出或传感器已坏——
+这是**有价值的信号**，黑匣子刻意不做过滤。
+
+### 14.4 常见问题的定位路径
+
+| 现象 | 看什么 |
+|---|---|
+| 某关节不动 / 报 `CommTimeout` | 日志 `[FSM] motor N feedback ...`；CSV 里 `jN_age_ms` 是 65535（从未通）还是突然变大（掉线） |
+| 机器人突然软掉 | 日志 `[ROBOT] SAFETY ENGAGED: <原因>`；CSV 取 `after_trigger=1` 前后，看 `quat`/`gyro`/`tau_cmd` |
+| 走起来发飘 / 腿乱蹬 | 先核对启动快照 12 行 `map policy[i] -> ...`；再看 CSV 里 `jN_q` 与 `jN_q_cmd` 是否同一条腿 |
+| 周期性抖动 / 卡顿 | `[STATS] ctrl ...Hz period max=...ms overrun=x/y` —— overrun 增长即有周期超时 |
+| 总线丢帧 / 发送失败 | `[STATS] busN tx= rx= err= age_max=`；err 增长或 age_max 逼近 20ms |
+| 故障类型对不上 | 黑匣子文件名带首因（`fsm_fault_b0_m3_t4` = bus0/电机3/故障码4），Fault 后 Tick 不再重复检测，首因不会被 CommTimeout 覆盖 |
+
+### 14.5 使用建议
+
+- 台架/首次上电：`base.yaml` 的 `log_dir` 指向大容量分区，保留全部文件
+- 每次实验把 `blackbox_*.csv` 与视频同名归档；事后先看日志 `[STATS]` 有无异常，
+  再按 `after_trigger` 切故障段
+- `pandas.read_csv("blackbox_xxx.csv")` 直接可用；列数固定，多文件可拼接

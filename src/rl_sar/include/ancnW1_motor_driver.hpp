@@ -143,16 +143,20 @@ public:
 
     /**
      * @brief 解析反馈帧（手册 §3.3.2）
+     * @param motor_id 发送该帧的电机编号（1~16）。**必须传**：反馈帧本身不含
+     *                 型号信息，速度/力矩的 16 位原始值要按该电机的 v_min/v_max、
+     *                 t_min/t_max 反映射，传错 ID 会得到成比例错误的物理量
      * @param data 12 字节输入
      * @param len 字节数（必须 ≥12）
      * @param[out] fb 解析后的反馈
      * @return true=解析成功
      *
      * 注意：
+     *   - 位置用对称映射 ±12.5 rad（手册 §3.3.4 全型号统一），与型号无关
      *   - 反馈帧的 CAN ID 不参与解析（电机 ID 由电机自己决定）；
      *     但电机只在自己分配到的槽位回应，不会越界
      */
-    bool ParseFeedback(const uint8_t *data, size_t len, MotorFeedback *fb) const;
+    bool ParseFeedback(uint8_t motor_id, const uint8_t *data, size_t len, MotorFeedback *fb) const;
 
     /**
      * @brief float → uint16 对称映射（位置/速度/力矩用，0x8000 = 0）

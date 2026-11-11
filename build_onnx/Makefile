@@ -472,6 +472,30 @@ library/thirdparty/robot_sdk/deeprobotics/gamepad/src/udp_receiver.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_lite3.dir/build.make CMakeFiles/rl_real_lite3.dir/library/thirdparty/robot_sdk/deeprobotics/gamepad/src/udp_receiver.cpp.s
 .PHONY : library/thirdparty/robot_sdk/deeprobotics/gamepad/src/udp_receiver.cpp.s
 
+src/ancnW1_blackbox.o: src/ancnW1_blackbox.cpp.o
+.PHONY : src/ancnW1_blackbox.o
+
+# target to build an object file
+src/ancnW1_blackbox.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_ancnW1.dir/build.make CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_blackbox.cpp.o
+.PHONY : src/ancnW1_blackbox.cpp.o
+
+src/ancnW1_blackbox.i: src/ancnW1_blackbox.cpp.i
+.PHONY : src/ancnW1_blackbox.i
+
+# target to preprocess a source file
+src/ancnW1_blackbox.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_ancnW1.dir/build.make CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_blackbox.cpp.i
+.PHONY : src/ancnW1_blackbox.cpp.i
+
+src/ancnW1_blackbox.s: src/ancnW1_blackbox.cpp.s
+.PHONY : src/ancnW1_blackbox.s
+
+# target to generate assembly for a file
+src/ancnW1_blackbox.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_ancnW1.dir/build.make CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_blackbox.cpp.s
+.PHONY : src/ancnW1_blackbox.cpp.s
+
 src/ancnW1_can_interface.o: src/ancnW1_can_interface.cpp.o
 .PHONY : src/ancnW1_can_interface.o
 
@@ -495,6 +519,54 @@ src/ancnW1_can_interface.s: src/ancnW1_can_interface.cpp.s
 src/ancnW1_can_interface.cpp.s:
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_ancnW1.dir/build.make CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_can_interface.cpp.s
 .PHONY : src/ancnW1_can_interface.cpp.s
+
+src/ancnW1_imu_hipnuc.o: src/ancnW1_imu_hipnuc.cpp.o
+.PHONY : src/ancnW1_imu_hipnuc.o
+
+# target to build an object file
+src/ancnW1_imu_hipnuc.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_ancnW1.dir/build.make CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_imu_hipnuc.cpp.o
+.PHONY : src/ancnW1_imu_hipnuc.cpp.o
+
+src/ancnW1_imu_hipnuc.i: src/ancnW1_imu_hipnuc.cpp.i
+.PHONY : src/ancnW1_imu_hipnuc.i
+
+# target to preprocess a source file
+src/ancnW1_imu_hipnuc.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_ancnW1.dir/build.make CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_imu_hipnuc.cpp.i
+.PHONY : src/ancnW1_imu_hipnuc.cpp.i
+
+src/ancnW1_imu_hipnuc.s: src/ancnW1_imu_hipnuc.cpp.s
+.PHONY : src/ancnW1_imu_hipnuc.s
+
+# target to generate assembly for a file
+src/ancnW1_imu_hipnuc.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_ancnW1.dir/build.make CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_imu_hipnuc.cpp.s
+.PHONY : src/ancnW1_imu_hipnuc.cpp.s
+
+src/ancnW1_log.o: src/ancnW1_log.cpp.o
+.PHONY : src/ancnW1_log.o
+
+# target to build an object file
+src/ancnW1_log.cpp.o:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_ancnW1.dir/build.make CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_log.cpp.o
+.PHONY : src/ancnW1_log.cpp.o
+
+src/ancnW1_log.i: src/ancnW1_log.cpp.i
+.PHONY : src/ancnW1_log.i
+
+# target to preprocess a source file
+src/ancnW1_log.cpp.i:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_ancnW1.dir/build.make CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_log.cpp.i
+.PHONY : src/ancnW1_log.cpp.i
+
+src/ancnW1_log.s: src/ancnW1_log.cpp.s
+.PHONY : src/ancnW1_log.s
+
+# target to generate assembly for a file
+src/ancnW1_log.cpp.s:
+	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_ancnW1.dir/build.make CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_log.cpp.s
+.PHONY : src/ancnW1_log.cpp.s
 
 src/ancnW1_motor_driver.o: src/ancnW1_motor_driver.cpp.o
 .PHONY : src/ancnW1_motor_driver.o
@@ -756,9 +828,18 @@ help:
 	@echo "... library/thirdparty/robot_sdk/deeprobotics/gamepad/src/udp_receiver.o"
 	@echo "... library/thirdparty/robot_sdk/deeprobotics/gamepad/src/udp_receiver.i"
 	@echo "... library/thirdparty/robot_sdk/deeprobotics/gamepad/src/udp_receiver.s"
+	@echo "... src/ancnW1_blackbox.o"
+	@echo "... src/ancnW1_blackbox.i"
+	@echo "... src/ancnW1_blackbox.s"
 	@echo "... src/ancnW1_can_interface.o"
 	@echo "... src/ancnW1_can_interface.i"
 	@echo "... src/ancnW1_can_interface.s"
+	@echo "... src/ancnW1_imu_hipnuc.o"
+	@echo "... src/ancnW1_imu_hipnuc.i"
+	@echo "... src/ancnW1_imu_hipnuc.s"
+	@echo "... src/ancnW1_log.o"
+	@echo "... src/ancnW1_log.i"
+	@echo "... src/ancnW1_log.s"
 	@echo "... src/ancnW1_motor_driver.o"
 	@echo "... src/ancnW1_motor_driver.i"
 	@echo "... src/ancnW1_motor_driver.s"

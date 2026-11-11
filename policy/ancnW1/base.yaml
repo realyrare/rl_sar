@@ -25,20 +25,33 @@ ancnW1:
   num_of_dofs: 16
   wheel_indices: [12, 13, 14, 15]
   # URDF effort limits: legs 113 N*m, wheels 19.3 N*m
+  # ⚠ 这是**机构/训练限幅**，不是电机能力。腿电机 P100MAX-S 的能力是 650 N*m，
+  #   那个值只用于协议层映射（ConfigureMotorTypes），不要抄到这里 ——
+  #   把 113 改成 650 等于放开训练时 5.7 倍的 effort 限制，策略必然失稳。
   torque_limits: [113.0, 113.0, 113.0,
                   113.0, 113.0, 113.0,
                   113.0, 113.0, 113.0,
                   113.0, 113.0, 113.0,
                   19.3, 19.3, 19.3, 19.3]
-  # standing pose: front legs fold backwards (thigh +0.6 / calf -1.0),
-  # hind legs fold forwards (thigh -0.6 / calf +1.0); wheel ends up right
-  # under the hip, 0.549 m below it (base at z = 0.549 + r_wheel 0.11 = 0.659).
-  # Geometric angles (no joint/@ref any more), so the MJCF zero pose is the URDF
-  # zero pose: base 0.537 at spawn, GetUp lifts the robot to this pose at 0.659.
-  default_dof_pos: [ 0.00,  0.60, -1.00,
-                     0.00,  0.60, -1.00,
-                     0.00, -0.60,  1.00,
-                     0.00, -0.60,  1.00,
+  # ⚠ 全 0。default_dof_pos = 策略认为的"零姿态"，三处用它：
+  #   1. RL 观测 dof_pos_rel = q - default_dof_pos
+  #   2. 动作目标 = default_dof_pos + action * action_scale
+  #   3. GetUp / Jitter 的插值终点（fsm_ancnW1.hpp）
+  #
+  # 必须与训练侧 assets/ancn.py 的 init_state.joint_pos 一致 —— 那里是全 0
+  # （robot_lab/config.yaml 有记录）：URDF 零位本身就是屈膝站姿，轮心在基座正下方
+  # 0.427 m，加轮半径 0.11 = 标称站高 0.537 m，与训练初始高度 0.54 吻合。
+  # GetDown（0.537 → 0.250 蹲下）与 height_scan 基准（±0.537）也都是这个体系。
+  #
+  # 历史教训：这里曾填 m20 风格的 [0, 0.6, -1.0, ...] —— 那套符号体系对 ancnW1
+  # 是**反向**的（fsm_ancnW1.hpp GetUp 注释有记录）。危害：
+  #   · 观测与动作目标整体偏移 0.6/-1.0，策略姿态全错；
+  #   · GetUp 会把机器人拉向反向屈膝，可能顶到关节限位。
+  # config.yaml（训练侧导出）当时已回滚为全 0，本文件漏改，2026-11-11 补上。
+  default_dof_pos: [ 0.00,  0.00,  0.00,
+                     0.00,  0.00,  0.00,
+                     0.00,  0.00,  0.00,
+                     0.00,  0.00,  0.00,
                      0.00,  0.00,  0.00,  0.00]
   # in-place shaking (FSM state "RLFSMStateJitter", keyboard '2')
   # small fast tremor around the standing pose, the wheels never leave the ground
@@ -102,3 +115,67 @@ ancnW1:
                            "hl_hip_controller", "hl_thigh_controller", "hl_calf_controller",
                            "hr_hip_controller", "hr_thigh_controller", "hr_calf_controller",
                            "fl_wheel_controller", "fr_wheel_controller", "hl_wheel_controller", "hr_wheel_controller"]
+
+  # ---- 总线拓扑（2026-11-10 定型）----
+  #   can0 (CAN-FD 1M/5M) ── 关节 1~6   （policy 0~5， 建议 FL+FR 六关节）
+  #   can1 (CAN-FD 1M/5M) ── 关节 7~12  （policy 6~11，建议 HL+HR 六关节）
+  #   can2 (CANopen 1M)   ── 轮毂节点 1~4（policy 12~15，驱动待实现）
+  # 每条 CAN-FD 正好 6 个电机 = 单帧 6 槽位，寻址问题（Q2）从架构上消除。
+  joint_can_ifs: ["can0", "can1"]
+  # policy 腿索引 → [总线索引, 电机 ID]，12 项，顺序 = policy 0~11。
+  # ⚠ 必须与实机接线一致：填错的话 GetState 会把 A 电机的反馈当成 B 关节，
+  #   表现为"观测数值对不上、策略原地乱蹬"。接线定了再改这张表。
+  leg_motor_map: [[0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [0, 6],
+                  [1, 1], [1, 2], [1, 3], [1, 4], [1, 5], [1, 6]]
+  # CANopen 轮毂：总线名 + 节点号（驱动实现后用）
+  wheel_can_if: "can2"
+  wheel_node_ids: [1, 2, 3, 4]
+
+  # ---- 与厂商配置的对照（2026-11-10 逐项核对：完全一致）----
+  # 厂商模板给的是逐关节 can_ids + can_interfaces（后者是逗号分隔字符串）。
+  # 本项目代码**不读这两个键**，等价物就是上面的 leg_motor_map 与 wheel_*：
+  #
+  #  policy 关节名          can_id  接口   本文件的落点
+  #   0  fl_hip_joint          1    can0   leg_motor_map[0]  = [0,1]
+  #   1  fl_thigh_joint        2    can0   leg_motor_map[1]  = [0,2]
+  #   2  fl_calf_joint         3    can0   leg_motor_map[2]  = [0,3]
+  #   3  fr_hip_joint          4    can0   leg_motor_map[3]  = [0,4]
+  #   4  fr_thigh_joint        5    can0   leg_motor_map[4]  = [0,5]
+  #   5  fr_calf_joint         6    can0   leg_motor_map[5]  = [0,6]
+  #   6  hl_hip_joint          1    can1   leg_motor_map[6]  = [1,1]
+  #   7  hl_thigh_joint        2    can1   leg_motor_map[7]  = [1,2]
+  #   8  hl_calf_joint         3    can1   leg_motor_map[8]  = [1,3]
+  #   9  hr_hip_joint          4    can1   leg_motor_map[9]  = [1,4]
+  #   10 hr_thigh_joint        5    can1   leg_motor_map[10] = [1,5]
+  #   11 hr_calf_joint         6    can1   leg_motor_map[11] = [1,6]
+  #   12 fl_wheel_joint        1    can2   wheel_node_ids[0]
+  #   13 fr_wheel_joint        2    can2   wheel_node_ids[1]
+  #   14 hl_wheel_joint        3    can2   wheel_node_ids[2]
+  #   15 hr_wheel_joint        4    can2   wheel_node_ids[3]
+  #
+  # ✅ 轮毂走 CANopen（2026-11-10 确认），由独立的 CANopen 驱动在 can2 上收发，
+  #   **不经过 MotorDriver**。因此腿的型号表 types_（按 motor_id 索引、不分总线）
+  #   与轮子的 id 1~4 互不影响 —— "can2 和 can0 的 id 1~4 撞型号"这个隐患不成立。
+  #   只有将来若把轮子改成 P 系列私有协议、塞进同一个 driver_，才需要拆成每总线一个。
+
+  # ---- IMU：Hipnuc 超核电子 CH0X0/HI 系列，RS-485 物理层 + 原生串口协议 ----
+  # （协议手册 imu_cum_cn Rev 1.2；RS-485 只换电气层，5A A5 帧与 UART 完全一致）
+  # 模块上电默认 HI91 浮点帧 100Hz@115200。真机控制 200Hz，建议：
+  #   1. SERIALCONFIG 460800        （改模块波特率，掉电保存）
+  #   2. LOG HI91 ONTIME 0.002      （500Hz 输出，SAVECONFIG 保存）
+  # ⚠ RS-485 半双工：运行期驱动只收不发（O_RDONLY），无需方向切换；
+  #   上述一次性配置命令用 PC + USB-RS485 适配器发给模块。
+  # 布线：A/B 双绞 + 120Ω 端接（短线可省）；模块 GND 与主机 GND 必须共地，
+  #       否则 bad_frame_count_ 会持续增长。
+  imu_port: "/dev/ttyUSB0"          # USB-RS485 适配器 = /dev/ttyUSB0；
+                                    # RK3588 UART+收发器(SP3485, DE接地) = /dev/ttyS*
+  imu_baud: 460800
+  # 模块相对机体（URDF base 系）的安装角 roll/pitch/yaw，单位度。
+  # 模块坐标轴与机体不一致时在这里补偿（X/Y 安装反装、倒装等），不用改代码。
+  imu_mount_rpy_deg: [0.0, 0.0, 0.0]
+
+  # ---- 日志 / 黑匣子（README_ancnW1.md §14）----
+  # 事件日志：ancnW1_<时间戳>.log，每行带毫秒时间戳，单文件 32MB 轮转
+  # 黑匣子  ：blackbox_<时间戳>_<原因>.csv，故障前后各若干秒的 16 关节全量快照
+  # 相对路径相对于**启动时的工作目录**；建议指向大容量分区，如 "/data/ancnW1_logs"
+  log_dir: "logs"

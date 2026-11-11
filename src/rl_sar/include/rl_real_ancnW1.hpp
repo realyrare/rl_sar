@@ -6,15 +6,22 @@
  * ----------------------------------------
  * 继承 RL 基类，实现 GetState / SetCommand / RunModel。
  *
- * 硬件：
- *   - 16 个智身新创 CAN-FD 关节电机（12 腿 + 4 轮）
- *   - IMU（独立 SPI/I2C 接口，本文件留 TODO）
- *   - 1 路 socketcan（连接电机控制板）
+ * 硬件（2026-11-10 架构定型）：
+ *   - 12 个智身新创关节电机 → **2 条 CAN-FD**（每条 6 个，恰好一帧 6 槽位，解决 Q2）
+ *   - 4 个轮毂电机 → **CANopen**（独立总线，经典 CAN，CiA402）
+ *   - IMU：Hipnuc 超核电子 CH0X0/HI 系列模块，**RS-485** 物理层 + 原生串口协议
+ *     （协议见 include/ancnW1_imu_hipnuc.hpp，手册《imu_cum_cn Rev 1.2》）
+ *
+ * 总线拓扑：
+ *   can0 (CAN-FD, 1M/5M) ── 关节 1~6   （policy 0~5， 建议 FL+FR）
+ *   can1 (CAN-FD, 1M/5M) ── 关节 7~12  （policy 6~11，建议 HL+HR）
+ *   can2 (CANopen, 1M)   ── 轮毂节点 1~4（policy 12~15）
+ *   /dev/ttyUSB* (RS-485) ── IMU
  *
  * 待 BOM 确认（厂商）：
- *   - 12 个腿关节的具体型号 → torque_limits / KD_MAX
- *   - 4 个轮毂的具体型号 → V_MAX / T_MAX
- *   - 电机 CAN ID 分配方式（出厂默认 0x03，需重设为 1~16）
+ *   - 12 个关节电机的具体型号 → torque_limits / KD_MAX
+ *   - 轮毂 CANopen 是否标准 CiA402 → 需 EDS 文件（PDO 映射）
+ *   - 电机 CAN ID 分配方式（出厂默认 0x03，需重设为每条总线 1~6）
  *   - 反馈帧 CAN ID（每电机独立 / 共用）
  */
 
@@ -28,7 +35,10 @@
 
 #include "ancnW1_can_interface.hpp"
 #include "ancnW1_motor_driver.hpp"
+#include "ancnW1_imu_hipnuc.hpp"
 #include "ancnW1_motor_fsm.hpp"
+#include "ancnW1_blackbox.hpp"
+#include "ancnW1_log.hpp"
 
 #include <array>
 #include <atomic>
@@ -53,7 +63,7 @@ namespace ancn_w1
  * 线程模型：
  *   - 主线程：3 个 LoopFunc 协作
  *   - CanInterface 后台线程：持续接收反馈
- *   - IMU（TODO）：另开线程 / SPI 中断
+ *   - HipnucImu 后台线程：串口收帧 + CRC 校验 + 安装角补偿
  */
 class RL_Real_AncnW1 : public RL
 {
@@ -65,6 +75,13 @@ public:
     void Run();
 
 private:
+    // ===== 总线拓扑常量 =====
+    /// 12 关节分 2 条 CAN-FD，每条 6 个电机 —— 单帧 6 槽位刚好装满，
+    /// 不存在"第 2 帧被同一批电机重复接收"的寻址问题（README §6 Q2 已解决）
+    static constexpr int kJointBusCount = 2;
+    static constexpr int kJointsPerBus = 6;
+    static constexpr int kNumLegJoints = kJointBusCount * kJointsPerBus;  // 12
+
     // ===== RL 接口实现 =====
     std::vector<float> Forward() override;
     void GetState(RobotState<float> *state) override;
@@ -74,27 +91,82 @@ private:
     void RobotControl();
     void RunModel();
 
-    // ===== IMU（待 SPI/I2C 驱动确认后实现） =====
-    /// 初始化 IMU（设置 SPI/I2C 总线、配置采样率）
+    // ===== IMU（Hipnuc 串口驱动，见 ancnW1_imu_hipnuc.hpp） =====
+    /// 打开串口、启动接收线程；参数来自 base.yaml 的 imu_port/imu_baud/imu_mount_rpy_deg
     bool InitImu();
-    /// 从 IMU 读最新一帧并写入 imu_quat_/imu_gyro_/imu_accel_（线程安全）
+    /// 从 IMU 驱动取最新帧写入 imu_quat_/imu_gyro_/imu_accel_（线程安全）
     void UpdateImuData();
 
     // ===== 电机命令组装辅助 =====
-    /// 把 RobotCommand（policy 顺序）按 joint_mapping 重排，并按 leg/wheel 转换电机工作模式
-    /// 然后拆成 3 帧（电机 1-6, 7-12, 13-16）
+    /// 把 RobotCommand（policy 顺序）的 12 个腿关节拆成 2 帧（每条 CAN-FD 6 个槽位）
+    /// 轮毂走 CANopen，不在此处组帧（见 WheelCommandStub）
     void AssembleRunFrames(
         const RobotCommand<float> *command,
-        std::array<std::array<uint8_t, CanInterface::kMaxFrameLen>, 3> *frames,
+        std::array<std::array<uint8_t, CanInterface::kMaxFrameLen>, kJointBusCount> *frames,
         uint16_t msgid);
+
+    /// 轮毂 CANopen 指令占位：驱动未实现前只做限流告警，不发任何帧
+    /// （AUTOSAR 风格：宁可不动轮子，也不发半实现的 CANopen 帧）
+    void WheelCommandStub(const RobotCommand<float> *command);
+
+    /// policy 顺序的腿关节索引 → (总线索引, 电机 ID)；来自 base.yaml 的 leg_motor_map
+    void PolicyLegToBusMotor(int policy_idx, int *bus, uint8_t *motor_id) const;
 
     /// 配置电机类型表（BOM 确认后填具体型号；目前全部用通用阈值）
     void ConfigureMotorTypes();
 
+    // ===== 兜底安全看门狗（详见 README_ancnW1.md §13） =====
+    /// 每 tick 检查四类崩溃条件：NaN / IMU 失联 / 机身翻倒 / RL 推理心跳丢失
+    void CheckSafety();
+    /// 进入安全态：置标志、打印原因（之后每 tick 覆盖为阻尼缓降指令）
+    void EngageSafety(const std::string &reason);
+    /// 把 robot_command 覆盖为"阻尼缓降"指令（不是失能！失能=自由落体砸地）
+    void OverwriteToDampingCommand();
+
+    bool safety_engaged_ = false;      ///< 安全态标志（触发后保持，按数字键复位）
+    std::string safety_reason_;        ///< 触发原因（打印与日志）
+    int tilt_counter_ = 0;             ///< 倾角超限连续计数（防瞬时误触发）
+    int64_t last_rl_update_ms_ = -1;   ///< 最近一次 RunModel 推理完成时刻（RL 心跳）
+    int64_t safety_last_log_ms_ = 0;   ///< 安全态周期性日志的节流
+
+    // ===== 可观测性（README §14：事件日志 / 黑匣子 / 周期统计）=====
+    /// 每控制周期开头调用：周期抖动统计、黑匣子采样、故障触发、5s 摘要
+    /// @note 必须放在 RobotControl 最前面 —— 故障路径会提前 return，
+    ///       若放在末尾，恰恰在最需要留证据的时候不会执行
+    void UpdateObservability(int64_t now_us);
+    /// 用当前状态/指令/反馈组装一帧黑匣子数据
+    void BuildBlackboxFrame(BlackboxFrame *f);
+    /// 启动时打印一次接线与配置快照（核对 leg_motor_map 用）
+    void LogStartupSummary();
+    /// 每 5s 打印一次运行统计（总线计数、反馈年龄、周期抖动、IMU）
+    void LogPeriodicStats(int64_t now_ms);
+
+    Blackbox blackbox_;                                  ///< 故障前后状态快照
+    std::array<uint8_t, kNumLegJoints> motor_status_{};  ///< policy 序：最近一帧状态字节
+    std::array<uint16_t, kNumLegJoints> motor_age_ms_{}; ///< policy 序：反馈年龄（65535=从未收到）
+
+    int64_t last_control_us_ = 0;       ///< 上次进入 RobotControl 的时刻（测真实周期）
+    int num_dofs_ = 0;                  ///< 缓存 num_of_dofs（200Hz 路径上不重复查 YAML）
+    double control_dt_ms_ = 5.0;         ///< 缓存标称控制周期（ms），用于超时判定
+    int64_t stats_window_start_ms_ = 0; ///< 当前统计窗口起点
+    uint64_t stats_control_count_ = 0;  ///< 窗口内控制周期数
+    double stats_period_sum_ms_ = 0.0;  ///< 周期累加（算平均）
+    double stats_period_max_ms_ = 0.0;  ///< 窗口内最大周期
+    uint64_t stats_overrun_ = 0;        ///< 周期超过 1.5 倍标称值的次数
+    uint64_t stats_send_fail_ = 0;      ///< 发送失败累计
+    bool blackbox_triggered_ = false;   ///< 本次运行是否已触发过导出
+
     // ===== 硬件 =====
-    CanInterface can_;             ///< CAN-FD socketcan 接口
-    MotorDriver driver_;           ///< 电机协议封装
-    MotorFsm motor_fsm_;           ///< 电机状态机（使能/失能/故障）
+    std::array<std::unique_ptr<CanInterface>, kJointBusCount> can_fd_;  ///< can0 / can1
+    std::array<std::unique_ptr<MotorFsm>, kJointBusCount> motor_fsm_;   ///< 每条总线一套状态机
+    MotorDriver driver_;           ///< 电机协议封装（两条总线共用阈值表：ID 1~6 同型号假设）
+    std::unique_ptr<AncnW1HipnucImu> imu_;  ///< Hipnuc RS-485 IMU（含接收线程）
+    bool wheel_cmd_warned_ = false;         ///< 轮毂占位告警只打一次
+
+    /// 缓存 base.yaml 的 leg_motor_map（policy 0~11 → {总线索引, 电机 ID}）。
+    /// 构造时读一次：GetState/SetCommand 都在 200Hz 热路径上，不能每 tick 解析 YAML。
+    std::vector<std::vector<int>> leg_motor_map_;
+    std::vector<int> wheel_node_ids_;       ///< CANopen 节点号（缓存，暂未使用）
 
     // ===== 控制循环 =====
     std::shared_ptr<LoopFunc> loop_keyboard_;

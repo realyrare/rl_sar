@@ -161,39 +161,43 @@ public:
         std::cout << LOGGER::NOTE << "Entered passive mode. Press '0' (Keyboard) or 'A' (Gamepad) to switch to RLFSMStateGetUp." << std::endl;
     }
 
-    // 为什么这里不是"完全松软"（kp = 0）
-    // ------------------------------------
-    // 原先这里对所有关节只给阻尼（kp=0, kd=8），腿撑不住机身，于是开机后机器
-    // 人一路塌下去：1 秒就掉到 z≈0.29，最终停在前倾 17° 的怪姿态，且**再也站
-    // 不起来** —— 实测从趴姿 GetUp，kp 从 80 提到 400 全都失败（最高只抬到
-    // z≈0.43 且会翻车），因为后腿折叠到关节极限（-2.25 rad，range 下限 -2.286）
-    // 后进入奇异位形，伸展时轮子打滑而不是把机身撑起来。也就是说 ancnW1 一旦
-    // 趴下就无法自救，这跟 M20（趴姿是它的稳定态、且能自行起身）完全不同。
-    //
-    // 所以本状态改为"开机保持站立姿态"：用 fixed_kp / fixed_kd 把关节保持在
-    // default_dof_pos。静态所需力矩实测只有 8 N·m（腿限 113），负担极小，仍
-    // 是外力可推动的松软手感，但不会自己塌成怪姿态，随时可以按 0 进入 GetUp。
-    //
-    // 想恢复成原来的完全松软（仅阻尼），把下面 kp 那一行改回 0 即可。
-    // 为什么这里改成"跟随当前姿态"（与 m20 完全一致）
+    // 为什么这里要"锁住出生姿态"而不是"跟随当前位置"
     // ----------------------------------------------------
-    // 之前这里曾是"开机硬撑站立"（fixed_kp 拉向 default_dof_pos），当时的原因是
-    // 旧趴姿（后腿折叠到 -2.25 rad 关节极限附近）GetUp 起不来。现在 keyframe[0]
-    // 已换成新的 crouch（thigh=-1.222/calf=+1.571，远离限位、远离奇异位形），
-    // 用户要求与 m20 一致：出生趴着、按 0 起立、按 9 趴回。硬撑站立会让出生
-    // keyframe 形同虚设 —— 一进 Passive 就被拉回站姿。
-    // 本状态现在与 fsm_m20.hpp 的 Passive 逐行相同：目标位跟随当前位置（kp 项
-    // 恒为 0，只输出 -kd*dq 的小刚度保持），姿态由 crouch keyframe 决定。
-    // 若实测从新趴姿 GetUp 仍困难，优先调 GetUp 的时长/力度，而不是改回硬撑站立。
+    // 曾按 m20 的写法让目标位跟随当前位置（q 目标 = q 当前，kp 项恒为 0，
+    // 只输出 -kd*dq 的速度阻尼）。这在 ancnW1 上会**缓慢塌陷**：crouch 出生
+    // 姿态下腿关节要撑住全部机身重量，纯阻尼没有任何回复力，重力力矩让腿
+    // 以每秒一点点的速度折叠，实测 10~30 秒内就趴死/翻倒 —— 与"进入仿真后
+    // 半分钟内倒下"的现象完全吻合。mjcf 里关节 damping=0，没有摩擦兜底。
+    // m20 没暴露这个问题是因为它出生即趴实（机身贴地有支撑），ancnW1 的
+    // crouch 是轮腿撑地的"半蹲"，必须靠位置刚度维持。
+    //
+    // 所以本状态改为：目标 = keyframe[0] 的 crouch 关节角（与 mjcf 逐位一致，
+    // 出生时就在这个姿态上，不会有冲击），腿 kp=40 顶住重力、轮子 kp=15 驻车。
+    // 静态所需力矩远小于腿限 113 N·m，仍是外力可推动的松软手感。
     void Run() override
     {
+        // crouch 出生姿态，POLICY 顺序（12 腿 + 4 轮），与 ancnW1.xml keyframe[0]
+        // 的 qpos 一致：前腿 thigh=-0.785/calf=+1.222，后腿取反，轮子 0
+        static const std::vector<float> crouch_pos = {
+             0.00, -0.785,  1.222,
+             0.00, -0.785,  1.222,
+             0.00,  0.785, -1.222,
+             0.00,  0.785, -1.222,
+             0.00,  0.00,  0.00,  0.00
+        };
         for (int i = 0; i < rl.params.Get<int>("num_of_dofs"); ++i)
         {
-            fsm_command->motor_command.q[i] = fsm_state->motor_state.q[i];
+            fsm_command->motor_command.q[i] = crouch_pos[i];
             fsm_command->motor_command.dq[i] = 0;
-            fsm_command->motor_command.kp[i] = 20;
-            fsm_command->motor_command.kd[i] = 10;
+            fsm_command->motor_command.kp[i] = 40;
+            fsm_command->motor_command.kd[i] = 4;
             fsm_command->motor_command.tau[i] = 0;
+        }
+        // 轮子驻车：kp 位置环锁住轮角，机身不会在 Passive 里慢慢滑走
+        for (int w : rl.params.Get<std::vector<int>>("wheel_indices"))
+        {
+            fsm_command->motor_command.kp[w] = 15.0f;
+            fsm_command->motor_command.kd[w] = 2.0f;
         }
     }
 
