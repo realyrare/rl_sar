@@ -32,13 +32,13 @@
 #include "loop.hpp"
 #include "fsm_ancnW1.hpp"
 
-#include "ancnW1_can_interface.hpp"
-#include "ancnW1_motor_driver.hpp"
-#include "ancnW1_wheel_driver.hpp"
-#include "ancnW1_imu_hipnuc.hpp"
-#include "ancnW1_motor_fsm.hpp"
-#include "ancnW1_blackbox.hpp"
-#include "ancnW1_log.hpp"
+#include "transport/ancnW1_can_interface.hpp"
+#include "joints/ancnW1_motor_driver.hpp"
+#include "wheels/ancnW1_wheel_driver.hpp"
+#include "imu/ancnW1_imu_hipnuc.hpp"
+#include "joints/ancnW1_motor_fsm.hpp"
+#include "diag/ancnW1_blackbox.hpp"
+#include "diag/ancnW1_log.hpp"
 
 #include <array>
 #include <atomic>
@@ -115,7 +115,7 @@ private:
     /// 配置电机类型表（BOM 确认后填具体型号；目前全部用通用阈值）
     void ConfigureMotorTypes();
 
-    // ===== 兜底安全看门狗（详见 README_ancnW1.md §13） =====
+    // ===== 兜底安全看门狗（详见 docs/README_ancnW1.md §13） =====
     /// 每 tick 检查四类崩溃条件：NaN / IMU 失联 / 机身翻倒 / RL 推理心跳丢失
     void CheckSafety();
     /// 进入安全态：置标志、打印原因（之后每 tick 覆盖为阻尼缓降指令）

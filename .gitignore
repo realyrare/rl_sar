@@ -42,3 +42,6 @@ temp_extract*/
 
 # robot descriptions
 rl_sar_zoo
+
+# 构建产物不入库
+build_onnx/

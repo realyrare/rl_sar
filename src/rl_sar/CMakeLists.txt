@@ -356,6 +356,7 @@ endif()
 
 include_directories(
     include
+    include/ancnw1
     library/core/matplotlibcpp
     library/core/observation_buffer
     library/core/rl_sdk
@@ -602,13 +603,13 @@ endif()
 if(SYSTEM_TYPE STREQUAL "Linux")
     add_executable(rl_real_ancnW1
         src/rl_real_ancnW1.cpp
-        src/ancnW1_can_interface.cpp
-        src/ancnW1_motor_driver.cpp
-        src/ancnW1_wheel_driver.cpp
-        src/ancnW1_motor_fsm.cpp
-        src/ancnW1_imu_hipnuc.cpp
-        src/ancnW1_log.cpp
-        src/ancnW1_blackbox.cpp
+        src/ancnw1/transport/ancnW1_can_interface.cpp
+        src/ancnw1/joints/ancnW1_motor_driver.cpp
+        src/ancnw1/wheels/ancnW1_wheel_driver.cpp
+        src/ancnw1/joints/ancnW1_motor_fsm.cpp
+        src/ancnw1/imu/ancnW1_imu_hipnuc.cpp
+        src/ancnw1/diag/ancnW1_log.cpp
+        src/ancnw1/diag/ancnW1_blackbox.cpp
     )
     target_link_libraries(rl_real_ancnW1
         rl_sdk

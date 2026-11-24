@@ -200,7 +200,7 @@ RL_Real_AncnW1::RL_Real_AncnW1(int argc, char **argv)
         }
     }
 
-    // 6. 初始化 IMU（Hipnuc RS-485，HI91/HI92 帧，见 ancnW1_imu_hipnuc.hpp）
+    // 6. 初始化 IMU（Hipnuc RS-485，HI91 帧，见 docs/ancnW1_imu_protocol.md）
     imu_initialized_ = InitImu();
     if (!imu_initialized_)
     {
@@ -369,7 +369,7 @@ void RL_Real_AncnW1::ConfigureMotorTypes()
     leg_cfg.v_min = -65.0f;
     leg_cfg.v_max = 65.0f;
     leg_cfg.kp_max = 500.0f;
-    leg_cfg.kd_max = 50.0f;               // ← 与 P55/P65 的 5 差 10 倍
+    leg_cfg.kd_max = 50.0f;               // 与腿电机手册一致（P55/P65 那套 5 不适用）
     leg_cfg.t_min = -650.0f;
     leg_cfg.t_max = 650.0f;
     // 编号范围只到 6：base.yaml 的 leg_motor_map 是
@@ -384,24 +384,24 @@ void RL_Real_AncnW1::ConfigureMotorTypes()
     }
 
     // ========================================================================
-    // 4 个轮毂电机 = P65（BOM 2026-11-16 确认），节点号 1~4
-    // 手册 §3.3.4：T_MAX = ±50 N·m，KD_MAX = 5，V_MAX = ±65 rad/s，KP_MAX = 500
+    // 4 个轮毂电机 = 意优（选型 2026-11-24 定案：BOM 原型号 P65 是智身奇点的，
+    //   已弃用），节点号 1~4
     //
     // ⚠ 链路已定（2026-11-24）：第三路 CAN-FD（can2），品牌 = 意优。
     //   RK3588 共 3 路 CAN-FD：can0/can1 关节（6+6），can2 轮毂（4个）。
     //   应用层协议已到手（意优 V1.0，docs/yiyou_wheel_protocol.md）：与 P 系列
     //   不同构（0x80 广播 8 槽位交叉打包），已单独实现 YiyouWheelDriver；
-    //   本表无效但无害，±50 N·m 作安全限幅依据（实际以 Pn3 读回值为准）。
+    //   本表无效但无害，阈值以意优 Pn3 寄存器读回值为准（上电核对 Q6-3）。
     // ========================================================================
-    MotorTypeConfig wheel_cfg;            // P65
-    wheel_cfg.p_min = -12.5f;
-    wheel_cfg.p_max = 12.5f;
-    wheel_cfg.v_min = -65.0f;
-    wheel_cfg.v_max = 65.0f;
+    MotorTypeConfig wheel_cfg;            // 意优轮毂（占位阈值，以 Pn3 读回值为准）
+    wheel_cfg.p_min = -10.0f;
+    wheel_cfg.p_max = 10.0f;
+    wheel_cfg.v_min = -60.0f;
+    wheel_cfg.v_max = 60.0f;
     wheel_cfg.kp_max = 500.0f;
-    wheel_cfg.kd_max = 5.0f;
-    wheel_cfg.t_min = -50.0f;
-    wheel_cfg.t_max = 50.0f;
+    wheel_cfg.kd_max = 10.0f;
+    wheel_cfg.t_min = -60.0f;
+    wheel_cfg.t_max = 60.0f;
     for (uint8_t id = 1; id <= 4; ++id)
     {
         driver_.SetMotorType(2, id, wheel_cfg);  // can2
@@ -410,11 +410,11 @@ void RL_Real_AncnW1::ConfigureMotorTypes()
     ANCN_INFO("ROBOT") << "电机型号: 腿（can0/can1 ID 1-6）= P100MAX-S "
                           "（力矩 ±650 N·m，KD_MAX 50，速度 ±65 rad/s），"
                           "轮毂（can2 ID 1-4）= 意优 "
-                          "（BOM 记录力矩 ±50 N·m，KD_MAX 5，速度 ±65 rad/s）" << std::endl;
+                          "（阈值占位 = Pn3 出厂值，上电读回实际值后对齐）" << std::endl;
 }
 
 // ============================================================================
-// IMU：Hipnuc 超核电子 CH0X0/HI 系列（串口 UART，HI91/HI92 帧）
+// IMU：Hipnuc 超核电子 CH0X0/HI 系列（串口 UART，HI91 帧，收档 docs/ancnW1_imu_protocol.md）
 // 协议依据《指令与编程手册 imu_cum_cn Rev 1.2》，驱动实现见 ancnW1_imu_hipnuc.cpp
 // ============================================================================
 
@@ -867,7 +867,7 @@ void RL_Real_AncnW1::RobotControl()
 }
 
 // ============================================================================
-// 可观测性：黑匣子采样 / 周期统计 / 启动快照（README_ancnW1.md §14）
+// 可观测性：黑匣子采样 / 周期统计 / 启动快照（docs/README_ancnW1.md §14）
 //
 // 为什么放在控制环最前面：下面的 RobotControl 有多条 return
 // （电机 Fault、安全态），把采样放在末尾会导致"出问题时不记录"。
@@ -1106,7 +1106,7 @@ void RL_Real_AncnW1::LogPeriodicStats(int64_t now_ms)
 }
 
 // ============================================================================
-// 兜底安全看门狗（README_ancnW1.md §13）
+// 兜底安全看门狗（docs/README_ancnW1.md §13）
 //
 // 分层兜底，本函数负责策略层以上的崩溃检测（电机层故障由 MotorFsm::Tick 负责）：
 //   ① NaN/Inf：观测或指令含非有限值 —— 策略输出炸了/传感器坏帧

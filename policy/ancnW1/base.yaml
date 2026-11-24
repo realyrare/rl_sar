@@ -135,8 +135,9 @@ ancnW1:
   wheel_node_ids: [1, 2, 3, 4]  # 4 个轮毂的设备 ID（意优协议 Device ID，0x01~0x08）
   # 主站打包区间（rl_real 读取；必须与电机内 Pn3 寄存器一致！）。
   # MIT 帧 12bit/16bit 定点数 ↔ 物理量（rad、rad/s、N·m）的线性映射范围。
-  # 默认值 = 意优协议 Pn3 出厂值；BOM 记录 P65 为 ±50 N·m —— 上电先用厂商
-  # 上位机读 Pn3 核对，不一致就改这里（README Q6 第 3 项）。
+  # 默认值 = 意优协议 Pn3 出厂值（2026-11-24 选型定案：轮毂 = 意优，
+  # BOM 原型号 P65 是智身奇点的，已弃用）—— 上电先用厂商上位机读 Pn3
+  # 核对，不一致就改这里（README Q6 第 3 项）。
   wheel_p_min: -10.0          # 位置映射下限（rad），对应 Pn3.01
   wheel_p_max: 10.0           # 位置映射上限（rad），对应 Pn3.02
   wheel_v_min: -60.0          # 速度映射下限（rad/s），对应 Pn3.03
@@ -175,13 +176,13 @@ ancnW1:
   #   15 hr_wheel_joint        4    can2(CAN-FD,已定)   wheel_node_ids[3]
   #
   # ✅ 轮毂 = 意优（2026-11-24 确认品牌），挂第三路 CAN-FD can2（已定）。
-  #   MotorDriver 型号表已按 总线×ID 二维索引、bus=2 预配 P65 阈值：
-  #   若意优走 P 系列私有协议 → BuildRunFrame/ParseFeedback 直接复用；
-  #   若走 CANopen → 另写 CiA402 驱动，型号表对轮子无效但无害，
-  #   ±50 N·m 作安全限幅依据。
+  #   MotorDriver 型号表按 总线×ID 二维索引，bus=2 的轮毂阈值已改为
+  #   意优 Pn3 出厂值（占位）：真正权威是上电读回的 Pn3 实际值（Q6-3），
+  #   意优协议与 P 系列不同构，走 YiyouWheelDriver。
 
   # ---- IMU：Hipnuc 超核电子 CH0X0/HI 系列，RS-485 物理层 + 原生串口协议 ----
-  # （协议手册 imu_cum_cn Rev 1.2；RS-485 只换电气层，5A A5 帧与 UART 完全一致）
+  # （协议手册 imu_cum_cn Rev 1.2，PDF 收档 docs/imu_cum_cn.pdf；逐字节收档 docs/ancnW1_imu_protocol.md；
+  #   RS-485 只换电气层，5A A5 帧与 UART 完全一致）
   # 模块上电默认 HI91 浮点帧 100Hz@115200。真机控制 200Hz，建议：
   #   1. SERIALCONFIG 460800        （改模块波特率，掉电保存）
   #   2. LOG HI91 ONTIME 0.002      （500Hz 输出，SAVECONFIG 保存）
@@ -196,7 +197,7 @@ ancnW1:
   # 模块坐标轴与机体不一致时在这里补偿（X/Y 安装反装、倒装等），不用改代码。
   imu_mount_rpy_deg: [0.0, 0.0, 0.0]
 
-  # ---- 日志 / 黑匣子（README_ancnW1.md §14）----
+  # ---- 日志 / 黑匣子（docs/README_ancnW1.md §14）----
   # 事件日志：ancnW1_<时间戳>.log，每行带毫秒时间戳，单文件 32MB 轮转
   # 黑匣子  ：blackbox_<时间戳>_<原因>.csv，故障前后各若干秒的 16 关节全量快照
   # 相对路径相对于**启动时的工作目录**；建议指向大容量分区，如 "/data/ancnW1_logs"
