@@ -604,6 +604,7 @@ if(SYSTEM_TYPE STREQUAL "Linux")
         src/rl_real_ancnW1.cpp
         src/ancnW1_can_interface.cpp
         src/ancnW1_motor_driver.cpp
+        src/ancnW1_wheel_driver.cpp
         src/ancnW1_motor_fsm.cpp
         src/ancnW1_imu_hipnuc.cpp
         src/ancnW1_log.cpp

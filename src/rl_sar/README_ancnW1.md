@@ -237,26 +237,27 @@ sudo ip link set can0 up type can bitrate 1000000 dbitrate 5000000 fd on
 sudo ip link set can0 txqueuelen 1000
 ```
 
-确认链路（3 条总线都要起）：
+确认链路（腿关节 2 条总线 + 轮毂 1 条，共 3 路 CAN-FD，2026-11-24 定案）：
 
 ```bash
 # 12 关节：2 条 CAN-FD
 sudo ip link set can0 up type can bitrate 1000000 dbitrate 5000000 fd on
 sudo ip link set can1 up type can bitrate 1000000 dbitrate 5000000 fd on
-# 4 轮毂：CANopen 经典 CAN
-sudo ip link set can2 up type can bitrate 1000000
+# 4 轮毂（意优）：第三路 CAN-FD can2（已定）
+sudo ip link set can2 up type can bitrate 1000000 dbitrate 5000000 fd on
 
 ip -details link show can0      # 应看到 fd、dbitrate 5000000
 candump -fd can0                # 应能看到 12 字节反馈帧刷屏
 candump -fd can1
-candump can2                    # CANopen：应看到 TPDO（0x180+node）
+candump -fd can2
 ```
 
 启动：
 
 ```bash
 sudo ./cmake_build/bin/rl_real_ancnW1
-# 总线名在 base.yaml 的 joint_can_ifs / wheel_can_if 里改，不再用环境变量
+# 腿总线名在 base.yaml 的 joint_can_ifs 里改；轮毂 = can2（第三路 CAN-FD，
+# 已定），wheel_can_if 仅为占位（代码不读取）
 ```
 
 终端按键沿用 rl_sar 统一约定：`0` 起立 / `1` RL 行走 / `9` 趴下 / `P` 急停。
@@ -273,18 +274,34 @@ sudo ./cmake_build/bin/rl_real_ancnW1
 >   每条总线一套 `CanInterface` + `MotorFsm`），`base.yaml` 增加
 >   `joint_can_ifs` / `leg_motor_map`。
 > - ✅ **Q5 关闭**：单总线带宽需求从 4.8 Mbps 降到约 2.4 Mbps（6 电机/总线），裕量充足。
-> - Q3/Q4 只剩关节电机需要确认；轮毂节点 ID / 反馈由 CANopen 规范（CiA301/402）定义。
+> - Q3/Q4 只剩关节电机需要确认；轮毂反馈帧规则见意优协议
+>   （`docs/yiyou_wheel_protocol.md` §4.1.3：CAN ID = 设备 ID，12 字节）。
 > - ✅ **Q1 关节型号关闭**：12 个关节电机全部为 **P100MAX-S**（T ±650 N·m / KD_MAX 50 /
 >   V ±65 rad/s），已写入 `ConfigureMotorTypes()` 并按型号解析反馈（§4.4）。
->   轮毂走 **CANopen**（can2）已确认；仍缺 EDS / 对象字典 / 缩放系数，清单见 Q6 —— 但不阻塞腿关节上电。
-> - **待实现**：CANopen 轮毂驱动（NMT → SDO 配 PDO → CiA402 使能 → RPDO 速度指令 /
->   TPDO 反馈）。当前 `WheelCommandStub` 只告警不发帧，机器人只能站立不能行驶。
+>   轮毂电机 = **意优**（品牌 2026-11-24 确认）；链路 = **第三路 CAN-FD can2**
+>   （2026-11-24 定案：RK3588 共 3 路，can0/can1 关节 6+6、can2 轮毂 4 个）。
+> - **✅ 轮毂驱动骨架已实现**（2026-11-24）：`YiyouWheelDriver`
+>   （`ancnW1_wheel_driver.hpp/cpp`）——PV 速度指令（0x80+N float）+ MIT 广播
+>   （8 槽位交叉打包，调试/降级档）+ 广播使能/失能（0x00）+ 12 字节应答解析
+>   （复用 `CanInterface` 接收线程与新鲜度判定）。集成于 `rl_real_ancnW1.cpp`：
+>   can2 打开失败只告警不阻塞腿关节；policy 12~15 的 dq 直接映射 PV 目标速度，
+>   反馈照常进观测。寄存器读写（Pn3 自动对齐 / Pn7 整定）留待
+>   ReceiveLoop 加扩展帧过滤后实现，先走厂商上位机。
+>   **未在真机验证**——上电核对 Q6 剩余项（槽位映射 / Pn3 区间 / 使能 DLC）。
 
-### Q1. ✅ 关节型号 BOM（已确认 —— 2026-11-10）
+### Q1. ✅ 关节型号 BOM（腿 2026-11-10 / 轮毂 2026-11-16，全部确认）
 
-**答复**：12 个腿关节全部为 **P100MAX-S**。4 个轮毂电机走 can2 的 **CANopen**（已确认），
-不经本私有协议，故不阻塞腿关节上电；但其**型号、EDS / 对象字典、机械参数**仍未提供，
-CANopen 驱动暂时无法进入实现阶段（缺什么见 Q6）。
+**答复**：12 个腿关节全部为 **P100MAX-S**；4 个轮毂电机品牌 = **意优**（2026-11-24 确认）。
+轮毂**链路已定案**（2026-11-24）：第三路 **CAN-FD can2**（RK3588 板卡共 3 路 CAN-FD），
+无需 USB 转 CANopen 适配器，直接 SocketCAN。
+**应用层协议已到手**（意优《CAN-FD 关节通信协议方案 V1.0》，收档于
+`docs/yiyou_wheel_protocol.md`）：与腿的 P 系列协议**不同构**——
+- MIT 广播帧 CAN ID 0x80，64 字节 = 8 槽 × 8 字节（pos 16bit + vel/kp/kd/tor 各 12bit 位交叉）；
+- 应答帧 CAN ID = 设备 ID，12 字节（16bit 故障状态、MOS/线圈双温度）；
+- 使能 = CAN ID 0x00 标准帧 Byte0=0x01（广播）；
+- 配置（Pn3 阈值 / 模式 / 零位 / 故障清除）走 29bit 扩展帧寄存器。
+`MotorDriver` 不做改造复用，轮毂单独实现 `YiyouWheelDriver`（MIT 线性映射数学可复用）。
+协议默认 Pn3（±60 N·m）与 BOM 记录 P65（±50 N·m）不一致，上电先读寄存器对齐（见 Q6）。
 
 手册 §3.3.4 阈值表：
 
@@ -295,10 +312,13 @@ CANopen 驱动暂时无法进入实现阶段（缺什么见 Q6）。
 | **P100MAX-S（本项目腿关节）** | **650** | **50** | **±65** |
 | W110-S / W150-S | 30 | 5 | ±300 |
 | W190-S | 50 | 5 | ±200 |
+| **P65（本项目轮毂，接口待定）** | **50** | **5** | **±65** |
 
 **已落地**：
-- `ConfigureMotorTypes()`：can0 / can1 的 id 1-6 设为 `t = ±650`、`kd_max = 50`、`v = ±65`、`kp_max = 500`、`p = ±12.5`；
-- `ParseFeedback()` 改为**按电机 ID 取阈值**（新增 `motor_id` 参数），此前用固定 ±30 解析力矩，对 P100MAX-S 会把读数放大 21.7 倍；三个调用点（FSM 两处 + `GetState` 一处）均已传入 ID。
+- `ConfigureMotorTypes()`：can0 / can1 的 id 1-6 设为 P100MAX-S（`t = ±650`、`kd_max = 50`）；can2 的 id 1-4 设为 P65（`t = ±50`、`kd_max = 5`）；
+- 阈值表改为**按 总线×电机 ID 索引**（`types_[3][17]`）：腿和轮都从 id 1 开始编号但型号不同，按 ID 一维索引会互相覆盖；
+- `ParseFeedback()` 改为**按 (总线, 电机 ID) 取阈值**，此前用固定 ±30 解析力矩，对 P100MAX-S 会把读数放大 21.7 倍；全部调用点（FSM 两处 + `GetState` 一处）均已传入总线与 ID；
+- 轮毂阈值已预配进 `MotorDriver` 型号表的 bus=2 槽位：轮子驱动（意优协议，独立于 `MotorDriver`）未实现前 `SetCommand` 只告警丢弃；±50 N·m（BOM 记录）作为安全限幅依据，实际以意优 Pn3 寄存器读回值为准。
 
 **⚠ 关键区分 —— 两个"力矩上限"不要混**：
 
@@ -309,7 +329,10 @@ CANopen 驱动暂时无法进入实现阶段（缺什么见 Q6）。
 
 **113 不要改成 650**：那等于把训练时的 effort 限制放开 5.7 倍，策略会输出远超训练分布的力矩，直接失去平衡。真实下发力矩永远由 113 先截断，650 只是协议层不会被误判超范围。
 
-> 仍待确认：4 个轮毂电机型号（若将来也走本私有协议，按 W 系列补 V/T/KD_MAX）。
+> ✅ 轮毂电机型号已确认（2026-11-16）：**P65**（T ±50 N·m / KD_MAX 5 / V ±65 rad/s），
+> 阈值已预配进 `ConfigureMotorTypes()` 的 bus=2 占位槽。意优轮毂驱动实现时，
+> ±50 N·m 作为电机能力上限参与单位换算与安全限幅（机构限幅仍是 19.3 N·m），
+> 实际打包区间以 Pn3 寄存器读回值为准（协议默认 ±60，与 BOM 不一致，见 Q6）。
 
 ### Q2. ✅ 16 个电机如何寻址（已解决 —— 2026-11-10 架构定型）
 
@@ -317,7 +340,8 @@ CANopen 驱动暂时无法进入实现阶段（缺什么见 Q6）。
 若 16 个电机挂同一条 CAN 总线，第 2、3 帧会被同一批电机重复接收，电机 7-16 收不到指令。
 
 **解决方案（厂商规划）**：12 个关节电机拆 **2 条 CAN-FD**（每条 6 个），
-4 个轮毂走 **CANopen** 独立总线。每条 CAN-FD 恰好 6 电机 = 单帧 6 槽位装满，
+4 个轮毂走独立总线（2026-11-24 定案：第三路 CAN-FD can2）。
+每条 CAN-FD 恰好 6 电机 = 单帧 6 槽位装满，
 一帧即全部，寻址问题从架构上消除。
 
 **代码已落地**：
@@ -325,7 +349,7 @@ CANopen 驱动暂时无法进入实现阶段（缺什么见 Q6）。
 - `AssembleRunFrames()` 每条总线组一帧（6 槽位），不再有 3 帧 16 电机的旧逻辑；
 - `MotorFsm` 每条总线实例化一次，`SetMotorIds({1..6})`；
 - `base.yaml` 新增 `joint_can_ifs` / `leg_motor_map`（policy → [总线, ID]）。
-- 轮毂 CANopen 驱动待实现，当前 `WheelCommandStub()` 只告警不发帧。
+- 轮毂驱动待实现（意优协议，`docs/yiyou_wheel_protocol.md`），当前 `WheelCommandStub()` 只告警不发帧。
 
 **已明确**：电机 ID 出厂全 `0x03`，需用厂商工具**逐个**改成 1-6（流程与风险见 Q3）；
 反馈帧 CAN ID 即电机 ID（手册 §3.2.1 已明确，见 Q4）。
@@ -334,7 +358,7 @@ CANopen 驱动暂时无法进入实现阶段（缺什么见 Q6）。
 
 **答复**：出厂 CANID 全部是 `0x03`，可用厂商工具自行设置。
 
-**目标分配**：can0 上 id 1-6、can1 上 id 1-6、can2 上 CANopen 节点 1-4，
+**目标分配**：can0 上 id 1-6、can1 上 id 1-6、can2 上意优轮毂 id 1-4（协议设备 ID 范围 0x01–0x08，正好容纳），
 逐关节排列见 `base.yaml` 的「与厂商配置的对照」表，与 `leg_motor_map` / `wheel_node_ids` 一致。
 
 **烧录流程 —— 必须逐个来，不能整排一起上**：
@@ -410,24 +434,26 @@ Fault 锁定后 Tick 不再重复检测：既避免 200Hz 刷日志，也避免�
 
 ---
 
-### Q6. CANopen 轮毂驱动待补信息（阻塞实现）
+### Q6. 轮毂驱动待确认项（✅ 驱动已实现，上电前核对）
 
-**已确认**：轮毂走 can2 的 CANopen，节点 1-4，与腿的私有协议完全隔离（不共用 `MotorDriver`）。
-**仍缺**：以下任一项缺失，都无法把"策略输出的 rad/s"变成正确的电机指令。
+**已确认**（2026-11-24）：轮毂 = 意优，can2（第三路 CAN-FD，SocketCAN），协议 V1.0
+全文收档于 **`docs/yiyou_wheel_protocol.md`**。与腿的 P 系列协议**不同构**，
+已单独实现 `YiyouWheelDriver`（`ancnW1_wheel_driver.hpp/cpp`，PV 主模式 +
+MIT 调试档 + 广播使能 + 12 字节应答解析），集成于 `rl_real_ancnW1.cpp`。
 
-| # | 需要 | 为什么必须 |
+**上电前仍需核对**（任一项不确定都不能让轮子上电转动）：
+
+| # | 需要确认 | 风险 |
 |---|---|---|
-| 1 | EDS 文件 / 对象字典 | 确认是标准 CiA402（0x6040/6041/6060/6061/606C/60FF/6064/6077）还是厂商自定义索引；非标准只能照 EDS 写 |
-| 2 | PDO 映射（0x1600 / 0x1A00） | 决定 8 字节帧里怎么塞目标速度、怎么取实际速度与力矩。没有 PDO 就只能靠 SDO 轮询，200 Hz 下不可行 |
-| 3 | 速度单位与减速比 | 0x606C/0x60FF 通常是 rpm 或"输出轴 rpm"，而策略要 rad/s。系数错 → 转速差一个固定比例（此前 `action_scale` 轮子写 20 而非 5.0，就出现过 4 倍转速抖动） |
-| 4 | 轮半径 | 若厂商给的是线速度 m/s，需 ÷r 换成 rad/s；观测换算同样要用 |
-| 5 | 使能时序 | 是否需要写 0x6060 = 3（速度模式）、故障复位怎么写、是否需要 SYNC(0x80) 触发 PDO |
-| 6 | TPDO 周期 | 周期发送还是事件触发；决定换成实驱动后"陈旧帧"的判定阈值 |
+| 1 | MIT 广播帧 0x80 的**槽位 ↔ 设备 ID 映射**（槽 0 = 设备 1？） | 映射错 = 4 个轮子交叉收到错误指令 |
+| 2 | **广播指令的应答行为**：8 电机各回一帧？未用槽位（4 轮只用低 4 槽）的电机是否照常回？"一问一答 + 50ms 超时"如何落到广播语义 | 反馈解析错位 / 误判超时 |
+| 3 | **Pn3 实际值**：协议默认 ±10 rad / ±60 rad/s / ±60 N·m / KP 500 / KD 10，与 BOM 记录 P65（±50 N·m / KD 5 / V ±65）**不一致** → 上电先读 Pn3，主站打包区间以读到值为准 | 区间不匹配 = 力矩/速度错倍率（腿上发生过 21.7 倍） |
+| ~~4~~ | ✅ **控制模式已定**（2026-11-24）：**PV 速度模式**（0x80+N float，电机内跑 Pn7 PI，抗坡道扰动）。`base.yaml` 落 `wheel_mode: "pv"`；MIT 保留为调试/降级档 | Pn7 Kp/Ki 待上电整定 |
+| 5 | 使能帧（CAN ID 0x00）实际 **DLC**：8 还是 64？ | 短帧可能被拒收 |
+| 6 | 电压 Byte8 量纲（0–255 → 0–255 V 是线性还是比例）；温度按 byte-40 还是线性 | 监控读数失真（不阻塞） |
 
-**可以先做的部分**：socketcan 的 CANopen 帧收发、NMT 启动、SDO 加速传输、CiA402 状态机骨架
-都能按标准规范先写，对象索引与缩放系数全做成 `base.yaml` 可配 —— EDS 到了只改配置、不动代码。
-
-> ⚠ 在**缩放系数与 PDO 布局**未定之前不要上电转轮子：0x60FF 的映射或单位错一格，轮子会按错误的倍率全速转。
+> ⚠ 在 **Pn3 区间对齐**之前不要上电转轮子：主站打包区间与电机 Pn3 不一致时，
+> 速度指令错倍率，轮子会按错误转速全速转。
 
 ---
 
@@ -675,7 +701,7 @@ C# 不调用时应当完全无感，真正要防的是"连上之后上位机崩�
 | **硬件闭环验证** | ❌ **未做** | **从未上电**；IMU / 相机待硬件到手 |
 | `torque_limits` = 113 | ✅ 正确 | 机构/训练 effort 限幅，与 P100MAX-S 的 650 N·m 电机能力是两层，**不要合并**（§6 Q1） |
 | 关节电机寻址 | ✅ 架构已解 | 12 关节拆 2 条 CAN-FD（6+6），每条一帧装满；代码已重构为双总线 |
-| CANopen 轮毂驱动 | ❌ 未开始 | 需新增：NMT / SDO 配 PDO / CiA402 使能 / RPDO 速度 / TPDO 反馈；当前 `WheelCommandStub` 只告警不发帧。**卡在 EDS/对象字典**，见 Q6 |
+| 意优轮毂驱动 | 🔶 骨架已实现，未真机验证 | `YiyouWheelDriver`（`ancnW1_wheel_driver.hpp/cpp`）：PV 指令 0x80+N / MIT 广播 8 槽位交叉打包 / 广播使能 0x00 / 12 字节应答解析（复用 CanInterface 接收线程）。集成 `rl_real_ancnW1.cpp`：can2 打开失败不阻塞腿；policy 12~15 的 dq → PV 目标速度，反馈进观测。寄存器读写（Pn3 对齐/Pn7 整定）待 ReceiveLoop 加扩展帧过滤后实现，暂走厂商上位机。上电前核对 Q6：槽位映射 / Pn3 区间 / 使能 DLC |
 
 **结论**：代码链路约 95%，闭环验证 0%。严格来说 sim2real 适配**尚未完成** —— 直到有一帧真实反馈进来、且 policy 输出能驱动电机为止。
 

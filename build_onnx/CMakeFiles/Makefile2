@@ -186,7 +186,7 @@ CMakeFiles/rl_sdk.dir/all: CMakeFiles/inference_runtime.dir/all
 CMakeFiles/rl_sdk.dir/all: CMakeFiles/motion_loader.dir/all
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_sdk.dir/build.make CMakeFiles/rl_sdk.dir/depend
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_sdk.dir/build.make CMakeFiles/rl_sdk.dir/build
-	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=30,31 "Built target rl_sdk"
+	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=31,32 "Built target rl_sdk"
 .PHONY : CMakeFiles/rl_sdk.dir/all
 
 # Build rule for subdir invocation for target.
@@ -270,7 +270,7 @@ CMakeFiles/rl_real_lite3.dir/all: CMakeFiles/rl_sdk.dir/all
 CMakeFiles/rl_real_lite3.dir/all: CMakeFiles/observation_buffer.dir/all
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_lite3.dir/build.make CMakeFiles/rl_real_lite3.dir/depend
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_lite3.dir/build.make CMakeFiles/rl_real_lite3.dir/build
-	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=25,26,27,28,29 "Built target rl_real_lite3"
+	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=26,27,28,29,30 "Built target rl_real_lite3"
 .PHONY : CMakeFiles/rl_real_lite3.dir/all
 
 # Build rule for subdir invocation for target.
@@ -299,7 +299,7 @@ CMakeFiles/rl_real_go2.dir/all: CMakeFiles/rl_sdk.dir/all
 CMakeFiles/rl_real_go2.dir/all: CMakeFiles/observation_buffer.dir/all
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_go2.dir/build.make CMakeFiles/rl_real_go2.dir/depend
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_go2.dir/build.make CMakeFiles/rl_real_go2.dir/build
-	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=21,22 "Built target rl_real_go2"
+	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=22,23 "Built target rl_real_go2"
 .PHONY : CMakeFiles/rl_real_go2.dir/all
 
 # Build rule for subdir invocation for target.
@@ -328,7 +328,7 @@ CMakeFiles/rl_real_g1.dir/all: CMakeFiles/rl_sdk.dir/all
 CMakeFiles/rl_real_g1.dir/all: CMakeFiles/observation_buffer.dir/all
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_g1.dir/build.make CMakeFiles/rl_real_g1.dir/depend
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_g1.dir/build.make CMakeFiles/rl_real_g1.dir/build
-	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=19,20 "Built target rl_real_g1"
+	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=20,21 "Built target rl_real_g1"
 .PHONY : CMakeFiles/rl_real_g1.dir/all
 
 # Build rule for subdir invocation for target.
@@ -357,7 +357,7 @@ CMakeFiles/rl_real_l4w4.dir/all: CMakeFiles/rl_sdk.dir/all
 CMakeFiles/rl_real_l4w4.dir/all: CMakeFiles/observation_buffer.dir/all
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_l4w4.dir/build.make CMakeFiles/rl_real_l4w4.dir/depend
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_l4w4.dir/build.make CMakeFiles/rl_real_l4w4.dir/build
-	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=23,24 "Built target rl_real_l4w4"
+	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=24,25 "Built target rl_real_l4w4"
 .PHONY : CMakeFiles/rl_real_l4w4.dir/all
 
 # Build rule for subdir invocation for target.
@@ -386,7 +386,7 @@ CMakeFiles/rl_real_d1.dir/all: CMakeFiles/rl_sdk.dir/all
 CMakeFiles/rl_real_d1.dir/all: CMakeFiles/observation_buffer.dir/all
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_d1.dir/build.make CMakeFiles/rl_real_d1.dir/depend
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_d1.dir/build.make CMakeFiles/rl_real_d1.dir/build
-	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=17,18 "Built target rl_real_d1"
+	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=18,19 "Built target rl_real_d1"
 .PHONY : CMakeFiles/rl_real_d1.dir/all
 
 # Build rule for subdir invocation for target.
@@ -415,12 +415,12 @@ CMakeFiles/rl_real_ancnW1.dir/all: CMakeFiles/rl_sdk.dir/all
 CMakeFiles/rl_real_ancnW1.dir/all: CMakeFiles/observation_buffer.dir/all
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_ancnW1.dir/build.make CMakeFiles/rl_real_ancnW1.dir/depend
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/rl_real_ancnW1.dir/build.make CMakeFiles/rl_real_ancnW1.dir/build
-	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=9,10,11,12,13,14,15,16 "Built target rl_real_ancnW1"
+	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=9,10,11,12,13,14,15,16,17 "Built target rl_real_ancnW1"
 .PHONY : CMakeFiles/rl_real_ancnW1.dir/all
 
 # Build rule for subdir invocation for target.
 CMakeFiles/rl_real_ancnW1.dir/rule: cmake_check_build_system
-	$(CMAKE_COMMAND) -E cmake_progress_start /home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles 16
+	$(CMAKE_COMMAND) -E cmake_progress_start /home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles 17
 	$(MAKE) $(MAKESILENT) -f CMakeFiles/Makefile2 CMakeFiles/rl_real_ancnW1.dir/all
 	$(CMAKE_COMMAND) -E cmake_progress_start /home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles 0
 .PHONY : CMakeFiles/rl_real_ancnW1.dir/rule

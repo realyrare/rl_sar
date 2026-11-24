@@ -1,30 +1,29 @@
 # Copyright (c) 2024-2025 Ziqi Fan
 # SPDX-License-Identifier: Apache-2.0
 #里面的数值一部分"抄"自 URDF,一部分是围绕 URDF 做的正/逆运动学(FK/IK)算出来的,还有一部分是手调的增益/步态参数
-# IMPORTANT: every 16-long array in this file is in POLICY order, i.e.
-#   0..11  12 leg joints (fl_hip, fl_thigh, fl_calf, fr_..., hl_..., hr_...)
-#   12..15 4 wheel joints (fl_wheel, fr_wheel, hl_wheel, hr_wheel)
-# The FSM (Passive / GetUp / GetDown) writes motor_command with these indices and
-# SetCommand() translates them to the simulator with joint_mapping, so a wrong
-# order here silently feeds the wheel gains to leg joints.
+# ⚠ 重要：本文件所有 16 长度的数组都按 POLICY（策略）顺序排列：
+#   0..11   12 个腿关节（fl_hip, fl_thigh, fl_calf, fr_..., hl_..., hr_...）
+#   12..15  4 个轮毂关节（fl_wheel, fr_wheel, hl_wheel, hr_wheel）
+# FSM（Passive/GetUp/GetDown）按下标写 motor_command，SetCommand() 再经
+# joint_mapping 换算到仿真器/实机顺序 —— 顺序填错会把轮子的增益悄悄喂给腿关节。
 ancnW1:
-  dt: 0.005
-  decimation: 4
-  # wheels are velocity-actuated: no position gain at all
+  dt: 0.005              # 控制周期（秒），0.005 = 200Hz 控制环
+  decimation: 4          # 控制频率 / RL 推理频率之比：推理 50Hz，每推理一次执行 4 个控制周期
+  # 轮子是速度驱动：kp 必须为 0 —— 位置刚度会与速度指令打架
   fixed_kp: [80.0, 80.0, 80.0,
              80.0, 80.0, 80.0,
              80.0, 80.0, 80.0,
              80.0, 80.0, 80.0,
              0.0, 0.0, 0.0, 0.0]
-  # wheels get a larger fixed damping while getting up: parking-brake effect
+  # 起立时轮子给更大的固定阻尼：相当于"手刹"，防止机器人打滑
   fixed_kd: [2.0, 2.0, 2.0,
              2.0, 2.0, 2.0,
              2.0, 2.0, 2.0,
              2.0, 2.0, 2.0,
              5.0, 5.0, 5.0, 5.0]
-  num_of_dofs: 16
-  wheel_indices: [12, 13, 14, 15]
-  # URDF effort limits: legs 113 N*m, wheels 19.3 N*m
+  num_of_dofs: 16              # 关节总数 = 12 腿 + 4 轮
+  wheel_indices: [12, 13, 14, 15]  # 4 个轮关节的 policy 下标
+  # URDF 力矩限幅：腿 113 N·m、轮 19.3 N·m
   # ⚠ 这是**机构/训练限幅**，不是电机能力。腿电机 P100MAX-S 的能力是 650 N*m，
   #   那个值只用于协议层映射（ConfigureMotorTypes），不要抄到这里 ——
   #   把 113 改成 650 等于放开训练时 5.7 倍的 effort 限制，策略必然失稳。
@@ -53,57 +52,56 @@ ancnW1:
                      0.00,  0.00,  0.00,
                      0.00,  0.00,  0.00,
                      0.00,  0.00,  0.00,  0.00]
-  # in-place shaking (FSM state "RLFSMStateJitter", keyboard '2')
-  # small fast tremor around the standing pose, the wheels never leave the ground
-  jitter_amp: 0.05           # rad on the thigh, ~1.0 cm of wheel motion抖动模式幅度频率
-  jitter_freq: 5.0           # Hz
-  jitter_calf_ratio: 2.0     # dcalf = -ratio * dthigh, same direction as the lift
-  jitter_phase_spread: 0.0   # 0 = all legs in phase (body bounces), 0.5 = diagonal pairs opposed
-  jitter_bias: 0.0           # 0 = symmetric sine, 1 = only lift (never press down)
-  jitter_transition: 0.5     # seconds spent interpolating into the standing pose
-  # jitter_leg_kp / jitter_leg_kd: set both > 0 to override fixed_kp/fixed_kd while shaking
+  # 原地抖动模式（FSM 状态 "RLFSMStateJitter"，键盘 '2'）
+  # 在站立姿态附近做小幅高频颤动，轮子不离地
+  jitter_amp: 0.05           # 抖动幅度：大腿摆幅（rad），轮子约动 1.0 cm
+  jitter_freq: 5.0           # 抖动频率（Hz）
+  jitter_calf_ratio: 2.0     # 小腿摆幅 = -ratio × 大腿摆幅（保持轮子在髋正下方，方向与抬起一致）
+  jitter_phase_spread: 0.0   # 相位差：0 = 四腿同相（机身上下颠）；0.5 = 对角腿反相
+  jitter_bias: 0.0           # 偏置：0 = 对称正弦（抬+压）；1 = 只抬不压
+  jitter_transition: 0.5     # 进入抖动前从当前姿态插值到站立姿态的时长（秒）
+  # jitter_leg_kp / jitter_leg_kd：两者都 > 0 时，抖动期间覆盖 fixed_kp/fixed_kd
 
-  # in-place stepping (FSM state "RLFSMStateStepInPlace", keyboard '3')
-  # period of one full gait cycle
+  # 原地踏步模式（FSM 状态 "RLFSMStateStepInPlace"，键盘 '3'）
+  # 一个完整步态周期的时长
   step_period: 1.0
-  # swing amplitude in rad: thigh moves by -s (front) / +s (hind) and the calf by
-  # +2s / -2s, which lifts the wheel straight up. 0.203 m per rad
+  # 抬腿摆幅（rad）：大腿动 -s（前腿）/ +s（后腿），小腿 +2s / -2s，
+  # 正好把轮子竖直抬起。每 rad 折合约 0.203 m
   step_lift: 0.45
-  # the planted legs extend by this much (same sign convention, negative lift),
-  # which pushes the body up and adds to the clearance of the pair in the air;
-  # set to 0 to disable. Total clearance ~= 0.203 * (step_lift + step_stance_drop)
-  # 0.45 + 0.10 -> ~11 cm (joint limits are far away: thigh +-2.3, calf +-2.8)
+  # 支撑腿反向伸长这个量（符号约定相同，等于负的抬腿量），
+  # 把机身顶起来、增大摆动腿的离地净高；填 0 禁用。
+  # 离地净高 ≈ 0.203 × (step_lift + step_stance_drop)，
+  # 0.45 + 0.10 → 约 11 cm（离关节限位还很远：大腿 ±2.3，小腿 ±2.8）
   step_stance_drop: 0.10
-  # dcalf = -step_calf_ratio * dthigh, keeps the wheel right below the hip
+  # dcalf = -step_calf_ratio × dthigh，保持轮子在髋的正下方
   step_calf_ratio: 2.0
-  # seconds spent interpolating into the standing pose before the gait starts
+  # 步态开始前插值过渡到站立姿态的时长（秒）
   step_transition: 0.8
-  # fraction of the cycle a leg spends in the air (bigger = longer flight)
+  # 占空比：一条腿在一个周期里滞空的时间比例（越大滞空越长）
   step_duty: 0.40
-  # parking brake applied to the wheels while stepping. The wheels are velocity
-  # joints during GetUp/RL (kp = 0), i.e. damping only, which lets the robot creep
-  # ~0.09 m/s. Holding the wheel angle instead (kp > 0) keeps it in place;
-  # step_wheel_kp: 0 restores the damping-only behaviour.
+  # 踏步期间轮子的"手刹"。GetUp/RL 阶段轮子是速度关节（kp=0，纯阻尼），
+  # 机器人会以约 0.09 m/s 缓慢滑动；位置保持（kp>0）可把轮子锁住。
+  # step_wheel_kp 填 0 恢复纯阻尼行为。
   step_wheel_kp: 15.0
   step_wheel_kd: 2.0
-  # step in place while spinning (FSM state "RLFSMStateStepTurn", keyboard '4')
-  # body yaw rate, + = counter-clockwise (left wheels back, right wheels forward)
+  # 原地旋转踏步（FSM 状态 "RLFSMStateStepTurn"，键盘 '4'）
+  # 机身偏航角速度，+ = 逆时针（左轮后退、右轮前进）
   step_yaw_rate: 0.6
-  # wheel rate = yaw_rate * step_turn_half_track / step_turn_wheel_radius (URDF:
-  # 0.22 m half track, 0.11 m wheel radius -> wheel rate = 2 * yaw_rate)
+  # 轮速 = yaw_rate × 半轮距 / 轮半径（URDF：半轮距 0.22 m、轮半径 0.11 m
+  # → 轮速 = 2 × yaw_rate）
   step_turn_half_track: 0.22
   step_turn_wheel_radius: 0.11
-  # set > 0 to command the wheel rate directly, bypassing the geometry above
+  # 填 >0 则直接给定轮速，绕过上面的几何换算
   step_turn_wheel_omega: 0.0
 
-  # true : diagonal trot, fl+hr and fr+hl alternate (default - the two planted
-  #        wheels lie on a line through the CoM, so the lifted pair really leaves
-  #        the ground: contact alternates 2 diagonal wheels <-> 4 wheels)
-  # false: 4-beat crawl, one wheel in the air at a time (three planted wheels, but
-  #        the body sinks towards the missing leg and the lift gets cancelled out)
+  # 步态形态开关：
+  # true : 对角小跑（trot），fl+hr 与 fr+hl 交替（默认 —— 两个支撑轮恰好
+  #        在过重心的直线上，抬起的对角轮真的离地：接触在 2 对角轮 ↔ 4 轮之间交替）
+  # false: 四拍慢步（crawl），一次只抬一个轮（三轮支撑，但机身会向缺失腿
+  #        一侧下沉，抬升量被抵消）
   step_trot: true
-  # policy index -> MJCF/physical joint index. The MJCF (converted from the URDF)
-  # is ordered per leg (hip, thigh, calf, wheel), so the wheels sit at 3/7/11/15.
+  # policy 下标 → MJCF/物理关节下标。MJCF（由 URDF 转换）按腿排序
+  # （hip, thigh, calf, wheel），所以轮子落在 3/7/11/15。
   joint_mapping: [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 3, 7, 11, 15]
   joint_names: ["fl_hip_joint", "fl_thigh_joint", "fl_calf_joint",
                 "fr_hip_joint", "fr_thigh_joint", "fr_calf_joint",
@@ -116,20 +114,43 @@ ancnW1:
                            "hr_hip_controller", "hr_thigh_controller", "hr_calf_controller",
                            "fl_wheel_controller", "fr_wheel_controller", "hl_wheel_controller", "hr_wheel_controller"]
 
-  # ---- 总线拓扑（2026-11-10 定型）----
+  # ---- 总线拓扑（2026-11-10 定型；2026-11-24 轮毂链路定案）----
   #   can0 (CAN-FD 1M/5M) ── 关节 1~6   （policy 0~5， 建议 FL+FR 六关节）
   #   can1 (CAN-FD 1M/5M) ── 关节 7~12  （policy 6~11，建议 HL+HR 六关节）
-  #   can2 (CANopen 1M)   ── 轮毂节点 1~4（policy 12~15，驱动待实现）
+  #   can2 (CAN-FD 1M/5M) ── 轮毂电机 1~4（policy 12~15，意优，YiyouWheelDriver）
   # 每条 CAN-FD 正好 6 个电机 = 单帧 6 槽位，寻址问题（Q2）从架构上消除。
-  joint_can_ifs: ["can0", "can1"]
+  joint_can_ifs: ["can0", "can1"]  # 两条腿关节 CAN-FD 总线的 Linux 接口名
   # policy 腿索引 → [总线索引, 电机 ID]，12 项，顺序 = policy 0~11。
   # ⚠ 必须与实机接线一致：填错的话 GetState 会把 A 电机的反馈当成 B 关节，
   #   表现为"观测数值对不上、策略原地乱蹬"。接线定了再改这张表。
   leg_motor_map: [[0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [0, 6],
                   [1, 1], [1, 2], [1, 3], [1, 4], [1, 5], [1, 6]]
-  # CANopen 轮毂：总线名 + 节点号（驱动实现后用）
-  wheel_can_if: "can2"
-  wheel_node_ids: [1, 2, 3, 4]
+  # ✅ 轮毂链路**已定**（2026-11-24）：第三路 CAN-FD（can2），电机品牌 = **意优**。
+  #   RK3588 板卡共 3 路 CAN-FD：can0/can1 = 关节电机（6+6），can2 = 轮毂电机（4个）。
+  #   ✅ 应用层协议已到手（意优《CAN-FD 关节通信协议方案 V1.0》，
+  #   收档于 src/rl_sar/docs/yiyou_wheel_protocol.md）：MIT 广播 0x80 / PV 单节点
+  #   0x80+N / 使能 0x00 / 寄存器走 29bit 扩展帧。与腿的 P 系列协议**不同构**，
+  #   单独实现 YiyouWheelDriver（MIT 线性映射数学可复用）。
+  wheel_can_if: "can2"          # 轮毂总线的 Linux 接口名（第三路 CAN-FD）
+  wheel_node_ids: [1, 2, 3, 4]  # 4 个轮毂的设备 ID（意优协议 Device ID，0x01~0x08）
+  # 主站打包区间（rl_real 读取；必须与电机内 Pn3 寄存器一致！）。
+  # MIT 帧 12bit/16bit 定点数 ↔ 物理量（rad、rad/s、N·m）的线性映射范围。
+  # 默认值 = 意优协议 Pn3 出厂值；BOM 记录 P65 为 ±50 N·m —— 上电先用厂商
+  # 上位机读 Pn3 核对，不一致就改这里（README Q6 第 3 项）。
+  wheel_p_min: -10.0          # 位置映射下限（rad），对应 Pn3.01
+  wheel_p_max: 10.0           # 位置映射上限（rad），对应 Pn3.02
+  wheel_v_min: -60.0          # 速度映射下限（rad/s），对应 Pn3.03
+  wheel_v_max: 60.0           # 速度映射上限（rad/s），对应 Pn3.04
+  wheel_t_min: -60.0          # 扭矩映射下限（N·m），对应 Pn3.05
+  wheel_t_max: 60.0           # 扭矩映射上限（N·m），对应 Pn3.06
+  wheel_kp_max: 500.0         # KP 映射上限（无量纲），对应 Pn3.08
+  wheel_kd_max: 10.0          # KD 映射上限（无量纲），对应 Pn3.0A
+  # ✅ 轮毂控制模式**已定**（2026-11-24）：**PV 速度模式**（CAN ID 0x80+N，Byte0-3
+  #   float 速度，电机内部跑 Pn7 速度 PI）。理由：轮子是高惯量、不抗重力负载，
+  #   业界主流速度环；PV 有积分项 → 上坡/载重无稳态转速误差（MIT kp=0+kd 阻尼
+  #   方案是纯 P 控制，坡道会走不直）。代价：Pn7 速度 Kp/Ki 需上电整定。
+  #   YiyouWheelDriver 实现时支持 "pv" / "mit" 两档（mit 作调试/降级用）。
+  wheel_mode: "pv"
 
   # ---- 与厂商配置的对照（2026-11-10 逐项核对：完全一致）----
   # 厂商模板给的是逐关节 can_ids + can_interfaces（后者是逗号分隔字符串）。
@@ -148,15 +169,16 @@ ancnW1:
   #   9  hr_hip_joint          4    can1   leg_motor_map[9]  = [1,4]
   #   10 hr_thigh_joint        5    can1   leg_motor_map[10] = [1,5]
   #   11 hr_calf_joint         6    can1   leg_motor_map[11] = [1,6]
-  #   12 fl_wheel_joint        1    can2   wheel_node_ids[0]
-  #   13 fr_wheel_joint        2    can2   wheel_node_ids[1]
-  #   14 hl_wheel_joint        3    can2   wheel_node_ids[2]
-  #   15 hr_wheel_joint        4    can2   wheel_node_ids[3]
+  #   12 fl_wheel_joint        1    can2(CAN-FD,已定)   wheel_node_ids[0]
+  #   13 fr_wheel_joint        2    can2(CAN-FD,已定)   wheel_node_ids[1]
+  #   14 hl_wheel_joint        3    can2(CAN-FD,已定)   wheel_node_ids[2]
+  #   15 hr_wheel_joint        4    can2(CAN-FD,已定)   wheel_node_ids[3]
   #
-  # ✅ 轮毂走 CANopen（2026-11-10 确认），由独立的 CANopen 驱动在 can2 上收发，
-  #   **不经过 MotorDriver**。因此腿的型号表 types_（按 motor_id 索引、不分总线）
-  #   与轮子的 id 1~4 互不影响 —— "can2 和 can0 的 id 1~4 撞型号"这个隐患不成立。
-  #   只有将来若把轮子改成 P 系列私有协议、塞进同一个 driver_，才需要拆成每总线一个。
+  # ✅ 轮毂 = 意优（2026-11-24 确认品牌），挂第三路 CAN-FD can2（已定）。
+  #   MotorDriver 型号表已按 总线×ID 二维索引、bus=2 预配 P65 阈值：
+  #   若意优走 P 系列私有协议 → BuildRunFrame/ParseFeedback 直接复用；
+  #   若走 CANopen → 另写 CiA402 驱动，型号表对轮子无效但无害，
+  #   ±50 N·m 作安全限幅依据。
 
   # ---- IMU：Hipnuc 超核电子 CH0X0/HI 系列，RS-485 物理层 + 原生串口协议 ----
   # （协议手册 imu_cum_cn Rev 1.2；RS-485 只换电气层，5A A5 帧与 UART 完全一致）
@@ -167,9 +189,9 @@ ancnW1:
   #   上述一次性配置命令用 PC + USB-RS485 适配器发给模块。
   # 布线：A/B 双绞 + 120Ω 端接（短线可省）；模块 GND 与主机 GND 必须共地，
   #       否则 bad_frame_count_ 会持续增长。
-  imu_port: "/dev/ttyUSB0"          # USB-RS485 适配器 = /dev/ttyUSB0；
+  imu_port: "/dev/ttyUSB0"          # IMU 串口设备：USB-RS485 适配器 = /dev/ttyUSB0；
                                     # RK3588 UART+收发器(SP3485, DE接地) = /dev/ttyS*
-  imu_baud: 460800
+  imu_baud: 460800                  # IMU 串口波特率（改过模块默认 115200 → 460800）
   # 模块相对机体（URDF base 系）的安装角 roll/pitch/yaw，单位度。
   # 模块坐标轴与机体不一致时在这里补偿（X/Y 安装反装、倒装等），不用改代码。
   imu_mount_rpy_deg: [0.0, 0.0, 0.0]

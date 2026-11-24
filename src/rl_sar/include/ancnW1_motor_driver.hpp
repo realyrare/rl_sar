@@ -89,24 +89,33 @@ struct MotorRunCommand
 class MotorDriver
 {
 public:
+    /// 总线数：can0 / can1（腿关节，CAN-FD 私有协议）+ can2（轮毂）
+    ///
+    /// 为什么阈值表要按总线索引：两条以上总线各自从 1 开始编电机 ID
+    /// （can0/can1 腿 = id 1~6，can2 轮毂 = id 1~4），同一 motor_id 在不同
+    /// 总线上型号不同（腿 P100MAX-S / 轮 P65），按 motor_id 一维索引会
+    /// 互相覆盖。
+    static constexpr int kNumBuses = 3;
+
     MotorDriver();
 
     /**
      * @brief 设置单个电机的型号阈值
+     * @param bus 总线编号（0=can0, 1=can1, 2=can2）
      * @param motor_id 电机 ID（1~16）
      * @param cfg 该型号的阈值表
      *
-     * ancnW1 默认（待 BOM 确认后调整）：
-     *   - 腿（ID 1~12）：P65MAX-S 或 P85MAX-S
-     *   - 轮（ID 13~16）：W150-S 或 W190-S
+     * ancnW1 实际配置（BOM 2026-11-11 确认）：
+     *   - 腿（can0/can1，id 1~6）：P100MAX-S（T ±650, KD_MAX 50）
+     *   - 轮（can2，id 1~4）：P65（T ±50, KD_MAX 5）
      */
-    void SetMotorType(uint8_t motor_id, const MotorTypeConfig &cfg);
+    void SetMotorType(uint8_t bus, uint8_t motor_id, const MotorTypeConfig &cfg);
 
-    /// 全部电机同一型号（用于早期调试/缺 BOM 时）
+    /// 所有总线、全部电机同一型号（用于早期调试/缺 BOM 时的兜底）
     void SetAllMotorTypes(const MotorTypeConfig &cfg);
 
     /// 获取电机阈值（用于诊断/日志）
-    const MotorTypeConfig &GetMotorType(uint8_t motor_id) const;
+    const MotorTypeConfig &GetMotorType(uint8_t bus, uint8_t motor_id) const;
 
     /**
      * @brief 组装"使能"指令帧（手册 §3.3.1.1）
@@ -126,6 +135,7 @@ public:
 
     /**
      * @brief 组装"运行"指令帧（手册 §3.3.1.3）
+     * @param bus 总线编号（决定用该总线电机的型号阈值做 clamp/映射）
      * @param motor_ids 6 个电机 ID（用于确定用哪个电机的阈值做映射）
      * @param cmds 6 个电机的运行指令
      * @param msgid 帧 ID（推荐 1~65535 递增，便于在反馈中识别帧对应）
@@ -133,9 +143,10 @@ public:
      *
      * 注意：
      *   - motor_ids 和 cmds 长度必须为 6；不在 1~16 的槽位应填 0xFF 指令码（手册 §3.2.2）
-     *   - ancnW1 需要 3 帧覆盖 16 个电机：电机 1-6, 7-12, 13-16（最后帧第 5、6 槽填空）
+     *   - ancnW1 腿关节 12 个 = 每条总线（can0/can1）各 6 个，两帧覆盖
      */
     void BuildRunFrame(
+        uint8_t bus,
         const std::array<uint8_t, 6> &motor_ids,
         const std::array<MotorRunCommand, 6> &cmds,
         uint16_t msgid,
@@ -143,6 +154,7 @@ public:
 
     /**
      * @brief 解析反馈帧（手册 §3.3.2）
+     * @param bus 该帧所在总线（0=can0, 1=can1, 2=can2）
      * @param motor_id 发送该帧的电机编号（1~16）。**必须传**：反馈帧本身不含
      *                 型号信息，速度/力矩的 16 位原始值要按该电机的 v_min/v_max、
      *                 t_min/t_max 反映射，传错 ID 会得到成比例错误的物理量
@@ -156,7 +168,7 @@ public:
      *   - 反馈帧的 CAN ID 不参与解析（电机 ID 由电机自己决定）；
      *     但电机只在自己分配到的槽位回应，不会越界
      */
-    bool ParseFeedback(uint8_t motor_id, const uint8_t *data, size_t len, MotorFeedback *fb) const;
+    bool ParseFeedback(uint8_t bus, uint8_t motor_id, const uint8_t *data, size_t len, MotorFeedback *fb) const;
 
     /**
      * @brief float → uint16 对称映射（位置/速度/力矩用，0x8000 = 0）
@@ -177,8 +189,8 @@ public:
     static float FromUint16Asymmetric(uint16_t raw, float max);
 
 private:
-    /// 每电机一个阈值表（索引 0 不用）
-    MotorTypeConfig types_[CanInterface::kMaxMotorId + 1];
+    /// 每条总线 × 每电机一个阈值表（[bus][0] 为兜底槽）
+    MotorTypeConfig types_[kNumBuses][CanInterface::kMaxMotorId + 1];
 };
 
 }  // namespace ancn_w1

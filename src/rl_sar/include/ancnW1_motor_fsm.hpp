@@ -111,7 +111,13 @@ public:
     /// 设零位后稳定等待时间
     static constexpr std::chrono::milliseconds kZeroSettleTime{100};
 
-    MotorFsm(CanInterface *can, MotorDriver *driver);
+    /**
+     * @param can 本状态机绑定的 CAN 接口
+     * @param driver 共享的电机驱动（阈值表按 总线×ID 索引）
+     * @param bus 本状态机所在总线编号（0=can0, 1=can1），解析反馈时
+     *            需要它 + 电机 ID 才能查到正确的型号阈值
+     */
+    MotorFsm(CanInterface *can, MotorDriver *driver, uint8_t bus);
 
     /// 设置本机器人包含的电机 ID 列表（ancnW1 = [1..16]）
     void SetMotorIds(const std::array<uint8_t, CanInterface::kMaxMotorId> &ids);
@@ -162,6 +168,9 @@ private:
 
     CanInterface *can_;
     MotorDriver *driver_;
+
+    /// 本状态机所在总线编号（0=can0, 1=can1），查型号阈值表时与电机 ID 配合使用
+    uint8_t bus_ = 0;
 
     /// 本机器人包含的电机 ID（ancnW1 = 1..16）
     std::array<uint8_t, CanInterface::kMaxMotorId> motor_ids_{};

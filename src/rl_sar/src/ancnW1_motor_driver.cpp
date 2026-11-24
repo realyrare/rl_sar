@@ -43,31 +43,42 @@ MotorDriver::MotorDriver()
     default_cfg.kd_max = 5.0f;
     default_cfg.t_min = -30.0f;
     default_cfg.t_max = 30.0f;
-    for (size_t i = 0; i <= CanInterface::kMaxMotorId; ++i)
+    for (size_t bus = 0; bus < kNumBuses; ++bus)
     {
-        types_[i] = default_cfg;
+        for (size_t i = 0; i <= CanInterface::kMaxMotorId; ++i)
+        {
+            types_[bus][i] = default_cfg;
+        }
     }
 }
 
-void MotorDriver::SetMotorType(uint8_t motor_id, const MotorTypeConfig &cfg)
+void MotorDriver::SetMotorType(uint8_t bus, uint8_t motor_id, const MotorTypeConfig &cfg)
 {
-    if (motor_id >= 1 && motor_id <= CanInterface::kMaxMotorId)
+    if (bus < kNumBuses && motor_id >= 1 && motor_id <= CanInterface::kMaxMotorId)
     {
-        types_[motor_id] = cfg;
+        types_[bus][motor_id] = cfg;
     }
 }
 
 void MotorDriver::SetAllMotorTypes(const MotorTypeConfig &cfg)
 {
-    for (size_t i = 1; i <= CanInterface::kMaxMotorId; ++i)
+    for (size_t bus = 0; bus < kNumBuses; ++bus)
     {
-        types_[i] = cfg;
+        for (size_t i = 1; i <= CanInterface::kMaxMotorId; ++i)
+        {
+            types_[bus][i] = cfg;
+        }
     }
 }
 
-const MotorTypeConfig &MotorDriver::GetMotorType(uint8_t motor_id) const
+const MotorTypeConfig &MotorDriver::GetMotorType(uint8_t bus, uint8_t motor_id) const
 {
-    return types_[motor_id];
+    static const MotorTypeConfig empty{};
+    if (bus >= kNumBuses || motor_id > CanInterface::kMaxMotorId)
+    {
+        return empty;
+    }
+    return types_[bus][motor_id];
 }
 
 // ============================================================================
@@ -203,6 +214,7 @@ void MotorDriver::BuildZeroFrame(std::array<uint8_t, 64> *frame) const
 }
 
 void MotorDriver::BuildRunFrame(
+    uint8_t bus,
     const std::array<uint8_t, 6> &motor_ids,
     const std::array<MotorRunCommand, 6> &cmds,
     uint16_t msgid,
@@ -232,7 +244,7 @@ void MotorDriver::BuildRunFrame(
             continue;  // 该槽位全填 0
         }
 
-        const MotorTypeConfig &cfg = types_[mid];
+        const MotorTypeConfig &cfg = types_[bus][mid];
         const MotorRunCommand &c = cmds[slot];
 
         // 位置（Byte2-3，对称映射）
@@ -262,20 +274,22 @@ void MotorDriver::BuildRunFrame(
     }
 }
 
-bool MotorDriver::ParseFeedback(uint8_t motor_id, const uint8_t *data, size_t len, MotorFeedback *fb) const
+bool MotorDriver::ParseFeedback(uint8_t bus, uint8_t motor_id, const uint8_t *data, size_t len, MotorFeedback *fb) const
 {
     if (data == nullptr || len < 12 || fb == nullptr)
     {
         return false;
     }
 
-    // 取该电机的型号阈值。越界 ID 退到 types_[0]（构造时已填通用值），
+    // 取该总线、该电机的型号阈值。越界 ID/总线退到 [bus][0]（构造时已填通用值），
     // 这样即便上层传了 0 也不会读脏内存。
-    // 为什么必须按 ID 分：反馈帧只有 16 位原始值，没有任何型号标识，
+    // 为什么必须按（总线, ID）分：各总线都从 1 开始编 ID，而型号不同
+    // （腿 P100MAX-S / 轮 P65），反馈帧里只有 16 位原始值、没有任何型号标识，
     // 反映射区间取错会得到成比例错误的物理量 —— 例如把 P100MAX-S（±650 N·m）
     // 的力矩按 ±30 解析，读数会放大 21.7 倍，观测直接失效。
+    const uint8_t safe_bus = (bus < kNumBuses) ? bus : 0;
     const MotorTypeConfig &cfg =
-        types_[(motor_id >= 1 && motor_id <= CanInterface::kMaxMotorId) ? motor_id : 0];
+        types_[safe_bus][(motor_id >= 1 && motor_id <= CanInterface::kMaxMotorId) ? motor_id : 0];
 
     // MSGID（Byte0-1，小端）
     fb->msgid = static_cast<uint16_t>(data[0]) | (static_cast<uint16_t>(data[1]) << 8);

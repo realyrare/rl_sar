@@ -52,8 +52,8 @@ RL_Real_AncnW1::RL_Real_AncnW1(int argc, char **argv)
     //     log_dir 可在 base.yaml 覆盖（默认 logs/），便于把日志指到大容量分区
     Logger::Instance().Init(this->params.Get<std::string>("log_dir", "logs"),
                             LogLevel::Info, true, true);
-    ANCN_INFO("ROBOT") << "========== ancnW1 startup ==========";
-    ANCN_INFO("ROBOT") << "log file: " << Logger::Instance().FilePath();
+    ANCN_INFO("ROBOT") << "========== ancnW1 启动 ==========";
+    ANCN_INFO("ROBOT") << "日志文件: " << Logger::Instance().FilePath();
 
     // 1.5 缓存接线映射（热路径上不允许解析 YAML）
     //     leg_motor_map: 12 项，policy 顺序 → [CAN 总线索引, 电机 ID]
@@ -69,8 +69,8 @@ RL_Real_AncnW1::RL_Real_AncnW1(int argc, char **argv)
         {
             leg_motor_map_.push_back({i / kJointsPerBus, i % kJointsPerBus + 1});
         }
-        ANCN_WARN("ROBOT") << "leg_motor_map not configured, using default "
-                  << "(can0: 1-6, can1: 1-6)" << std::endl;
+        ANCN_WARN("ROBOT") << "leg_motor_map 未配置，使用默认 "
+                  << "（can0: 1-6, can1: 1-6）" << std::endl;
     }
 
     // 2. 加载状态机（fsm_ancnW1 已在 fsm_robot/fsm_ancnW1.hpp 通过 FSMManager 注册）
@@ -84,7 +84,7 @@ RL_Real_AncnW1::RL_Real_AncnW1(int argc, char **argv)
     }
     else
     {
-        ANCN_ERROR("ROBOT") << "FSM not registered for "
+        ANCN_ERROR("ROBOT") << "FSM 未注册: "
                   << this->robot_name << std::endl;
     }
 
@@ -135,8 +135,8 @@ RL_Real_AncnW1::RL_Real_AncnW1(int argc, char **argv)
         can_fd_[bus] = std::make_unique<CanInterface>();
         if (!can_fd_[bus]->Open(ifname))
         {
-            ANCN_ERROR("ROBOT") << "failed to open joint CAN-FD bus " << bus
-                      << " ('" << ifname << "'), check `ip link` and root permission"
+            ANCN_ERROR("ROBOT") << "关节 CAN-FD 总线打开失败 " << bus
+                      << "（'" << ifname << "'），请检查 ip link 配置与 root 权限"
                       << std::endl;
             can_opened_ = false;
             continue;
@@ -149,12 +149,63 @@ RL_Real_AncnW1::RL_Real_AncnW1(int argc, char **argv)
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
 
+    // 5.5 打开第三路 CAN-FD（意优轮毂，默认 can2，base.yaml wheel_can_if 可覆盖）
+    //     失败只告警不阻塞 —— 轮子缺失时机器人仍可站立/行走步态调试
+    {
+        const std::string wheel_if = this->params.Get<std::string>("wheel_can_if", "can2");
+        wheel_can_ = std::make_unique<CanInterface>();
+        if (!wheel_can_->Open(wheel_if))
+        {
+            ANCN_WARN("ROBOT") << "轮毂 CAN-FD 总线打开失败（'" << wheel_if
+                      << "'），轮毂已禁用（不影响腿关节）" << std::endl;
+        }
+        else
+        {
+            wheel_can_->StartReceiveThread();
+            wheel_driver_ = std::make_unique<YiyouWheelDriver>(wheel_can_.get());
+
+            // 主站打包区间：必须与电机内 Pn3 寄存器一致（base.yaml wheel_thresholds）。
+            // 协议出厂默认 ±10 rad / ±60 rad/s / ±60 N·m / KP 500 / KD 10；
+            // 上电第一件事用厂商上位机读 Pn3 核对（README Q6 第 3 项）。
+            YiyouWheelDriver::Thresholds wt;
+            wt.p_min = this->params.Get<float>("wheel_p_min", wt.p_min);
+            wt.p_max = this->params.Get<float>("wheel_p_max", wt.p_max);
+            wt.v_min = this->params.Get<float>("wheel_v_min", wt.v_min);
+            wt.v_max = this->params.Get<float>("wheel_v_max", wt.v_max);
+            wt.t_min = this->params.Get<float>("wheel_t_min", wt.t_min);
+            wt.t_max = this->params.Get<float>("wheel_t_max", wt.t_max);
+            wt.kp_max = this->params.Get<float>("wheel_kp_max", wt.kp_max);
+            wt.kd_max = this->params.Get<float>("wheel_kd_max", wt.kd_max);
+            wheel_driver_->SetThresholds(wt);
+
+            // 控制模式（base.yaml wheel_mode：pv=主模式 / mit=调试降级档）
+            const std::string wm = this->params.Get<std::string>("wheel_mode", "pv");
+            if (wm == "mit")
+            {
+                wheel_driver_->SetMode(YiyouWheelDriver::Mode::kMit);
+            }
+
+            wheel_can_opened_ = true;
+
+            // 广播使能 4 个轮毂（协议 §4.1.1：CAN ID 0x00，Byte0=0x01）
+            if (wheel_driver_->Enable())
+            {
+                wheel_enabled_ = true;
+            }
+            else
+            {
+                ANCN_WARN("ROBOT") << "轮毂使能帧未发出（总线 '" << wheel_if << "'）"
+                          << std::endl;
+            }
+        }
+    }
+
     // 6. 初始化 IMU（Hipnuc RS-485，HI91/HI92 帧，见 ancnW1_imu_hipnuc.hpp）
     imu_initialized_ = InitImu();
     if (!imu_initialized_)
     {
-        ANCN_WARN("ROBOT") << "IMU not initialized, using stub "
-                  << "(q=identity, gyro=0, accel=0). OBSERVATIONS WILL BE WRONG."
+        ANCN_WARN("ROBOT") << "IMU 未初始化，使用占位数据 "
+                  << "（四元数=恒等，角速度=0，加速度=0）。观测数据将是错误的。"
                   << std::endl;
     }
 
@@ -164,7 +215,8 @@ RL_Real_AncnW1::RL_Real_AncnW1(int argc, char **argv)
     {
         for (int bus = 0; bus < kJointBusCount; ++bus)
         {
-            motor_fsm_[bus] = std::make_unique<MotorFsm>(can_fd_[bus].get(), &driver_);
+            motor_fsm_[bus] = std::make_unique<MotorFsm>(can_fd_[bus].get(), &driver_,
+                                                          static_cast<uint8_t>(bus));
             std::array<uint8_t, CanInterface::kMaxMotorId> ids{};
             for (int i = 0; i < kJointsPerBus; ++i)
             {
@@ -234,6 +286,17 @@ RL_Real_AncnW1::~RL_Real_AncnW1()
         }
     }
 
+    // 2.5 失能轮毂（广播 0x00，Byte0=0x00）并关闭 can2
+    if (wheel_can_opened_ && wheel_driver_)
+    {
+        wheel_driver_->Disable();
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    if (wheel_can_)
+    {
+        wheel_can_->Close();
+    }
+
     // 3. 关闭 CAN 接口（自动停止接收线程）
     for (auto &can : can_fd_)
     {
@@ -243,7 +306,7 @@ RL_Real_AncnW1::~RL_Real_AncnW1()
         }
     }
 
-    ANCN_INFO("ROBOT") << "shutdown complete";
+    ANCN_INFO("ROBOT") << "关机流程完成";
 
     // 4. 导出黑匣子：即使本次运行没触发过故障，也保留最后 15s，
     //    便于复盘"为什么急停""为什么抖"这类没有明确故障码的问题。
@@ -256,7 +319,7 @@ void RL_Real_AncnW1::Run()
 {
     if (!loop_keyboard_ || !loop_control_ || !loop_rl_)
     {
-        ANCN_ERROR("ROBOT") << "loops not initialized" << std::endl;
+        ANCN_ERROR("ROBOT") << "控制循环未初始化" << std::endl;
         return;
     }
     loop_keyboard_->start();
@@ -264,9 +327,9 @@ void RL_Real_AncnW1::Run()
     loop_rl_->start();
     float dt = this->params.Get<float>("dt");
     int dec = this->params.Get<int>("decimation");
-    ANCN_INFO("ROBOT") << "running (keyboard=20Hz, control="
-              << static_cast<int>(1.0f / dt) << "Hz, rl="
-              << static_cast<int>(1.0f / (dt * dec)) << "Hz)" << std::endl;
+    ANCN_INFO("ROBOT") << "运行中（键盘 20Hz，控制 "
+              << static_cast<int>(1.0f / dt) << "Hz，推理 "
+              << static_cast<int>(1.0f / (dt * dec)) << "Hz）" << std::endl;
 }
 
 // ============================================================================
@@ -299,7 +362,7 @@ void RL_Real_AncnW1::ConfigureMotorTypes()
     default_cfg.t_max = 30.0f;
     driver_.SetAllMotorTypes(default_cfg);
 
-    // 腿关节 = P100MAX-S
+    // 腿关节 = P100MAX-S（can0/can1，各自 id 1~6）
     MotorTypeConfig leg_cfg;
     leg_cfg.p_min = -12.5f;
     leg_cfg.p_max = 12.5f;
@@ -312,22 +375,42 @@ void RL_Real_AncnW1::ConfigureMotorTypes()
     // 编号范围只到 6：base.yaml 的 leg_motor_map 是
     //   [[0,1],[0,2],[0,3],[0,4],[0,5],[0,6],   ← can0 电机 1~6
     //    [1,1],[1,2],[1,3],[1,4],[1,5],[1,6]]   ← can1 电机 1~6
-    // 两条总线各自从 1 开始编号，types_ 表按 motor_id 索引、不区分总线，
-    // 两边型号相同所以设 1~6 即可。7~16 保持兜底默认值，当前无电机占用。
+    // 阈值表按 总线×ID 索引：腿和轮都从 1 开始编号但型号不同，
+    // 不分总线会互相覆盖。
     for (uint8_t id = 1; id <= 6; ++id)
     {
-        driver_.SetMotorType(id, leg_cfg);
+        driver_.SetMotorType(0, id, leg_cfg);   // can0
+        driver_.SetMotorType(1, id, leg_cfg);   // can1
     }
 
     // ========================================================================
-    // 4 个轮毂电机：走独立总线 can2 的 CANopen（CiA402），节点号 1~4，
-    // 不经本私有协议，故不参与本表。型号仍未确认，将来若确认：
-    //   W110-S / W150-S → V ±300, T ±30, KD_MAX 5
-    //   W190-S          → V ±200, T ±50, KD_MAX 5
+    // 4 个轮毂电机 = P65（BOM 2026-11-16 确认），节点号 1~4
+    // 手册 §3.3.4：T_MAX = ±50 N·m，KD_MAX = 5，V_MAX = ±65 rad/s，KP_MAX = 500
+    //
+    // ⚠ 链路已定（2026-11-24）：第三路 CAN-FD（can2），品牌 = 意优。
+    //   RK3588 共 3 路 CAN-FD：can0/can1 关节（6+6），can2 轮毂（4个）。
+    //   应用层协议已到手（意优 V1.0，docs/yiyou_wheel_protocol.md）：与 P 系列
+    //   不同构（0x80 广播 8 槽位交叉打包），已单独实现 YiyouWheelDriver；
+    //   本表无效但无害，±50 N·m 作安全限幅依据（实际以 Pn3 读回值为准）。
     // ========================================================================
+    MotorTypeConfig wheel_cfg;            // P65
+    wheel_cfg.p_min = -12.5f;
+    wheel_cfg.p_max = 12.5f;
+    wheel_cfg.v_min = -65.0f;
+    wheel_cfg.v_max = 65.0f;
+    wheel_cfg.kp_max = 500.0f;
+    wheel_cfg.kd_max = 5.0f;
+    wheel_cfg.t_min = -50.0f;
+    wheel_cfg.t_max = 50.0f;
+    for (uint8_t id = 1; id <= 4; ++id)
+    {
+        driver_.SetMotorType(2, id, wheel_cfg);  // can2
+    }
 
-    ANCN_INFO("ROBOT") << "motor types: legs (can0/can1 id 1-6) = P100MAX-S "
-                          "(T ±650 N·m, KD_MAX 50, V ±65 rad/s)" << std::endl;
+    ANCN_INFO("ROBOT") << "电机型号: 腿（can0/can1 ID 1-6）= P100MAX-S "
+                          "（力矩 ±650 N·m，KD_MAX 50，速度 ±65 rad/s），"
+                          "轮毂（can2 ID 1-4）= 意优 "
+                          "（BOM 记录力矩 ±50 N·m，KD_MAX 5，速度 ±65 rad/s）" << std::endl;
 }
 
 // ============================================================================
@@ -362,9 +445,9 @@ bool RL_Real_AncnW1::InitImu()
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
     if (imu_->FrameCount() == 0)
     {
-        ANCN_WARN("ROBOT") << "IMU port open but no frame received in 300ms: "
-                  << "check module power / baud rate (" << cfg.baud
-                  << "?) / wiring. frame_count=0" << std::endl;
+        ANCN_WARN("ROBOT") << "IMU 串口已打开但 300ms 未收到帧: "
+                  << "请检查模块供电 / 波特率（当前 " << cfg.baud
+                  << "?）/ 接线。已收帧数=0" << std::endl;
     }
     return true;
 }
@@ -397,7 +480,7 @@ void RL_Real_AncnW1::UpdateImuData()
     if (since_ms > 200)
     {
         ANCN_WARN_EVERY("IMU", "stale", 1000)
-            << "data stale " << since_ms << "ms, frames=" << imu_->FrameCount()
+            << "数据超时 " << since_ms << "ms，已收帧=" << imu_->FrameCount()
             << " bad=" << imu_->BadFrameCount();
     }
 }
@@ -421,7 +504,7 @@ std::vector<float> RL_Real_AncnW1::Forward()
     // 模型正在重新初始化 → 返回上一周期的动作，避免阻塞控制循环
     if (!lock.owns_lock())
     {
-        ANCN_WARN("ROBOT") << "Model is being reinitialized, using previous actions" << std::endl;
+        ANCN_WARN("ROBOT") << "模型正在重新初始化，沿用上一拍动作" << std::endl;
         return this->obs.actions;
     }
 
@@ -528,7 +611,7 @@ void RL_Real_AncnW1::GetState(RobotState<float> *state)
 
     // ------------------------------------------------------------------
     // 步骤 2：12 个腿关节反馈（2 条 CAN-FD），policy 顺序 → (总线, 电机 ID)
-    //         轮毂走 CANopen，驱动未实现前保留上一次值（不写 0，避免观测跳变）
+    //         轮毂反馈（policy 12~15）在步骤 3 单独处理（意优协议，can2）
     // ------------------------------------------------------------------
     int num_dofs = this->params.Get<int>("num_of_dofs");   // ancnW1 = 16
 
@@ -536,7 +619,7 @@ void RL_Real_AncnW1::GetState(RobotState<float> *state)
     {
         if (policy_idx >= kNumLegJoints)
         {
-            continue;  // policy 12~15 = 轮毂，等 CANopen 驱动（见 WheelCommandStub）
+            continue;  // policy 12~15 = 轮毂，见步骤 3
         }
 
         int bus = 0;
@@ -568,7 +651,7 @@ void RL_Real_AncnW1::GetState(RobotState<float> *state)
                 ? 0xFFFFu
                 : static_cast<uint16_t>(std::min<int64_t>(age.count(), 0xFFFE));
 
-        if (fresh && driver_.ParseFeedback(motor_id, raw.data(), raw.size(), &fb))
+        if (fresh && driver_.ParseFeedback(static_cast<uint8_t>(bus), motor_id, raw.data(), raw.size(), &fb))
         {
             state->motor_state.q[policy_idx]       = fb.q;     // rad
             state->motor_state.dq[policy_idx]      = fb.dq;    // rad/s
@@ -577,6 +660,38 @@ void RL_Real_AncnW1::GetState(RobotState<float> *state)
             // ddq / cur 留 0（反馈帧无此字段；如需角加速度可另行差分外推）
         }
         // else：取不到反馈 → 不写，保留 state 里上一次的值（见 @note）
+    }
+
+    // ------------------------------------------------------------------
+    // 步骤 3：4 个轮毂反馈（意优协议，can2，policy 12~15）
+    //         应答 12 字节（协议 §4.1.3），CAN ID = 设备 ID，
+    //         复用 CanInterface 接收线程与新鲜度判定（与腿同一套机制）。
+    //         取不到新鲜反馈时保留上一拍值，不写 0（避免观测跳变）。
+    // ------------------------------------------------------------------
+    if (wheel_can_opened_ && wheel_driver_ != nullptr)
+    {
+        for (size_t i = 0; i < wheel_node_ids_.size() && i < 4; ++i)
+        {
+            const int policy_idx = kNumLegJoints + static_cast<int>(i);
+            const int dev = wheel_node_ids_[i];
+            if (dev < 1 || dev > YiyouWheelDriver::kMaxDeviceId)
+            {
+                continue;
+            }
+
+            std::chrono::milliseconds age{0};
+            YiyouWheelDriver::Feedback fb;
+            if (wheel_driver_->GetLatestFeedbackFresh(
+                    static_cast<uint8_t>(dev), &fb, MotorFsm::kFeedbackTimeout, &age))
+            {
+                state->motor_state.q[policy_idx]       = fb.q;     // rad
+                state->motor_state.dq[policy_idx]      = fb.dq;    // rad/s
+                state->motor_state.tau_est[policy_idx] = fb.tau;   // N·m
+                // motor_status_ / motor_age_ms_ 只覆盖 12 个腿关节（数组大小
+                // kNumLegJoints），轮子的 16bit 故障字如需进黑匣子，
+                // 先扩列（黑匣子 160 列定义联动），勿直接下标 12~15 写入。
+            }
+        }
     }
 }
 
@@ -640,8 +755,8 @@ void RL_Real_AncnW1::SetCommand(const RobotCommand<float> *command)
         }
     }
 
-    // 3. 轮毂命令（CANopen 驱动待实现）
-    WheelCommandStub(command);
+    // 3. 轮毂命令（意优协议 PV 速度模式，can2）
+    SendWheelCommands(command);
 }
 
 // ============================================================================
@@ -664,21 +779,31 @@ void RL_Real_AncnW1::PolicyLegToBusMotor(int policy_idx, int *bus, uint8_t *moto
 }
 
 // ============================================================================
-// 轮毂 CANopen 占位
+// 轮毂指令下发（意优协议 PV 速度模式，can2，协议 docs/yiyou_wheel_protocol.md）
 // ============================================================================
 
-void RL_Real_AncnW1::WheelCommandStub(const RobotCommand<float> *command)
+void RL_Real_AncnW1::SendWheelCommands(const RobotCommand<float> *command)
 {
-    (void)command;
-    // 轮毂走 CANopen（CiA402 速度模式），驱动尚未实现（等厂商 EDS / 确认 PDO 映射）。
-    // 在此之前**不发送任何半实现的 CANopen 帧** —— 宁可轮子自由，也不发错帧。
-    // 影响：轮子不参与驱动，机器人只能靠 12 个腿关节站立，不能行走。
-    if (!wheel_cmd_warned_)
+    // can2 未打开 / 未使能：静默跳过（启动时已告警过一次，热路径不刷屏）
+    if (!wheel_can_opened_ || !wheel_enabled_ || wheel_driver_ == nullptr)
     {
-        wheel_cmd_warned_ = true;
-        ANCN_WARN("ROBOT") << "wheel CANopen driver not implemented — "
-                  << "wheel commands are dropped (nodes " << wheel_node_ids_.size()
-                  << "). Robot cannot drive until this is done." << std::endl;
+        return;
+    }
+
+    // PV 速度模式：policy 12~15 的 dq 直接映射为 0x80+N 的目标速度。
+    // 轮子是速度执行器（base.yaml：wheels are velocity-actuated），kp/kd/tau
+    // 三个分量在 PV 模式下无意义，不发送 —— 电机内部跑 Pn7 速度 PI。
+    // SendPvCommand 内部已按 ±v_max 钳位（错倍率安全线）。
+    for (size_t i = 0; i < wheel_node_ids_.size() && i < 4; ++i)
+    {
+        const int dev = wheel_node_ids_[i];
+        if (dev < 1 || dev > YiyouWheelDriver::kMaxDeviceId)
+        {
+            continue;
+        }
+        wheel_driver_->SendPvCommand(
+            static_cast<uint8_t>(dev),
+            command->motor_command.dq[kNumLegJoints + static_cast<int>(i)]);
     }
 }
 
@@ -721,9 +846,9 @@ void RL_Real_AncnW1::RobotControl()
         if (motor_fsm_[bus] && motor_fsm_[bus]->State() == MotorFsmState::Fault)
         {
             MotorFaultRecord rec = motor_fsm_[bus]->LastFault();
-            ANCN_WARN("ROBOT") << "motor fault on bus " << bus
-                      << ", motor_id=" << static_cast<int>(rec.motor_id) << ", type="
-                      << static_cast<int>(rec.type) << " — ClearFault() to retry" << std::endl;
+            ANCN_WARN("ROBOT") << "电机故障: 总线 " << bus
+                      << "，电机 ID=" << static_cast<int>(rec.motor_id) << "，类型="
+                      << static_cast<int>(rec.type) << " — 调 ClearFault() 后可重试" << std::endl;
             return;
         }
     }
@@ -869,20 +994,20 @@ void RL_Real_AncnW1::BuildBlackboxFrame(BlackboxFrame *f)
 
 void RL_Real_AncnW1::LogStartupSummary()
 {
-    ANCN_INFO("ROBOT") << "joints=" << num_dofs_ << " (legs=" << kNumLegJoints
-                       << ", wheels=" << (num_dofs_ - kNumLegJoints) << ")";
+    ANCN_INFO("ROBOT") << "关节数=" << num_dofs_ << "（腿 " << kNumLegJoints
+                       << "，轮 " << (num_dofs_ - kNumLegJoints) << ")";
 
     for (int bus = 0; bus < kJointBusCount; ++bus)
     {
         if (can_fd_[bus])
         {
-            ANCN_INFO("ROBOT") << "bus" << bus << " if=" << can_fd_[bus]->Ifname()
-                               << (can_fd_[bus]->IsOpen() ? " open (CAN-FD 1M/5M)"
-                                                         : " CLOSED");
+            ANCN_INFO("ROBOT") << "总线" << bus << " 接口=" << can_fd_[bus]->Ifname()
+                               << (can_fd_[bus]->IsOpen() ? " 已打开（CAN-FD 1M/5M）"
+                                                         : " 未打开");
         }
         else
         {
-            ANCN_ERROR("ROBOT") << "bus" << bus << " not created";
+            ANCN_ERROR("ROBOT") << "bus" << bus << " 未创建";
         }
     }
 
@@ -892,23 +1017,34 @@ void RL_Real_AncnW1::LogStartupSummary()
         int bus = 0;
         uint8_t mid = 0;
         PolicyLegToBusMotor(i, &bus, &mid);
-        ANCN_INFO("ROBOT") << "map policy[" << i << "] -> can" << bus << " motor "
+        ANCN_INFO("ROBOT") << "映射 policy[" << i << "] → can" << bus << " 电机 "
                            << static_cast<int>(mid);
     }
 
-    if (!wheel_node_ids_.empty())
+    if (wheel_can_opened_ && wheel_driver_)
     {
-        ANCN_WARN("ROBOT") << "wheel CANopen not implemented: " << wheel_node_ids_.size()
-                           << " nodes, commands dropped (robot cannot drive)";
+        const auto &wt = wheel_driver_->thresholds();
+        ANCN_INFO("ROBOT") << "轮毂总线: YiyouWheelDriver，模式="
+                           << (wheel_driver_->mode() == YiyouWheelDriver::Mode::kPv ? "pv" : "mit")
+                           << "，设备数=" << wheel_node_ids_.size()
+                           << "，打包区间 p=[" << wt.p_min << "," << wt.p_max
+                           << "] v=[" << wt.v_min << "," << wt.v_max
+                           << "] t=[" << wt.t_min << "," << wt.t_max << "]"
+                           << "（必须与电机 Pn3 一致！README Q6）";
+    }
+    else
+    {
+        ANCN_WARN("ROBOT") << "轮毂总线不可用: 轮子已禁用"
+                           << "（不影响腿关节）";
     }
 
-    ANCN_INFO("ROBOT") << "feedback timeout: run=" << MotorFsm::kFeedbackTimeout.count()
-                       << "ms startup=" << MotorFsm::kStartupFeedbackTimeout.count() << "ms";
-    ANCN_INFO("ROBOT") << "motor thresholds: p=+-12.5 v=+-65 kp_max=500 kd_max=5 t=+-30 "
-                       << "(BOM pending, README Q1)";
-    ANCN_INFO("ROBOT") << "imu: " << (imu_initialized_ ? "ready" : "STUB (observations wrong)")
-                       << ", port=" << this->params.Get<std::string>("imu_port", "/dev/ttyUSB0")
-                       << ", baud=" << this->params.Get<int>("imu_baud", 460800);
+    ANCN_INFO("ROBOT") << "反馈超时: 运行态=" << MotorFsm::kFeedbackTimeout.count()
+                       << "ms 启动态=" << MotorFsm::kStartupFeedbackTimeout.count() << "ms";
+    ANCN_INFO("ROBOT") << "电机阈值: p=±12.5 v=±65 kp_max=500 kd_max=5 t=±30 "
+                       << "（BOM 待最终核对，README Q1）";
+    ANCN_INFO("ROBOT") << "imu: " << (imu_initialized_ ? "就绪" : "占位（观测错误）")
+                       << "，端口=" << this->params.Get<std::string>("imu_port", "/dev/ttyUSB0")
+                       << "，波特率=" << this->params.Get<int>("imu_baud", 460800);
 }
 
 void RL_Real_AncnW1::LogPeriodicStats(int64_t now_ms)
@@ -942,20 +1078,20 @@ void RL_Real_AncnW1::LogPeriodicStats(int64_t now_ms)
                                                  : MotorFsmState::Disabled;
 
         ANCN_INFO("STATS") << "bus" << bus << "(" << can_fd_[bus]->Ifname() << ")"
-                           << " tx=" << can_fd_[bus]->TxCount()
-                           << " rx=" << can_fd_[bus]->RxCount()
-                           << " err=" << can_fd_[bus]->ErrorCount()
-                           << " age_max=" << age_max << "ms"
-                           << " fsm=" << MotorFsm::StateName(st);
+                           << " 发送=" << can_fd_[bus]->TxCount()
+                           << " 接收=" << can_fd_[bus]->RxCount()
+                           << " 错误=" << can_fd_[bus]->ErrorCount()
+                           << " 最大反馈年龄=" << age_max << "ms"
+                           << " 状态机=" << MotorFsm::StateName(st);
     }
 
     // 一行汇总：真实控制频率、周期抖动、IMU、安全态、黑匣子
     ANCN_INFO("STATS") << std::fixed << std::setprecision(2)
-                       << "ctrl " << (static_cast<double>(n) / window_s) << "Hz"
-                       << " period avg=" << avg_ms << "ms max=" << stats_period_max_ms_ << "ms"
-                       << " overrun=" << stats_overrun_ << "/" << n
-                       << " | send_fail=" << stats_send_fail_
-                       << " | imu frames=" << (imu_ ? imu_->FrameCount() : 0)
+                       << "控制频率 " << (static_cast<double>(n) / window_s) << "Hz"
+                       << " 周期均值=" << avg_ms << "ms 最大=" << stats_period_max_ms_ << "ms"
+                       << " 超限次数=" << stats_overrun_ << "/" << n
+                       << " | 发送失败=" << stats_send_fail_
+                       << " | imu 帧数=" << (imu_ ? imu_->FrameCount() : 0)
                        << " bad=" << (imu_ ? imu_->BadFrameCount() : 0)
                        << " stale=" << (imu_ ? imu_->MsSinceLastFrame() : -1) << "ms"
                        << " | safety=" << (safety_engaged_ ? 1 : 0)
@@ -994,8 +1130,8 @@ void RL_Real_AncnW1::CheckSafety()
         {
             safety_engaged_ = false;
             tilt_counter_ = 0;
-            ANCN_INFO("ROBOT") << "SAFETY released (was: " << safety_reason_
-                      << ") — FSM will take over on next state key" << std::endl;
+            ANCN_INFO("ROBOT") << "安全态已解除（原因: " << safety_reason_
+                      << "）— 下一次状态键由 FSM 接管" << std::endl;
         }
         else
         {
@@ -1004,8 +1140,8 @@ void RL_Real_AncnW1::CheckSafety()
             if (now - safety_last_log_ms_ > 2000)
             {
                 safety_last_log_ms_ = now;
-                ANCN_WARN("ROBOT") << "SAFETY damping descent active ("
-                          << safety_reason_ << ") — press 5 to release" << std::endl;
+                ANCN_WARN("ROBOT") << "安全态阻尼缓降进行中（"
+                          << safety_reason_ << "）— 按 5 解除" << std::endl;
             }
         }
         return;
@@ -1027,7 +1163,7 @@ void RL_Real_AncnW1::CheckSafety()
         has_nan(this->robot_command.motor_command.dq) ||
         has_nan(this->robot_command.motor_command.tau))
     {
-        EngageSafety("NaN/Inf in state or command");
+        EngageSafety("状态或指令中出现 NaN/Inf");
         return;
     }
 
@@ -1037,7 +1173,7 @@ void RL_Real_AncnW1::CheckSafety()
         const long stale_ms = imu_->MsSinceLastFrame();
         if (stale_ms > 300)
         {
-            EngageSafety("IMU stale " + std::to_string(stale_ms) + "ms");
+            EngageSafety("IMU 数据超时 " + std::to_string(stale_ms) + "ms");
             return;
         }
     }
@@ -1052,7 +1188,7 @@ void RL_Real_AncnW1::CheckSafety()
         {
             if (++tilt_counter_ > 40) // 200Hz × 40 = 200ms
             {
-                EngageSafety("body tilt > 60 deg for 200ms (|gz|=" +
+                EngageSafety("机身倾角超过 60 度持续 200ms（|gz|=" +
                              std::to_string(g_body[2]) + ")");
                 return;
             }
@@ -1068,7 +1204,7 @@ void RL_Real_AncnW1::CheckSafety()
             const long since_rl = static_cast<long>(SteadyMs() - last_rl_update_ms_);
             if (since_rl > 300) // 正常 20ms/次，300ms = 丢 15 个周期
             {
-                EngageSafety("RL inference heartbeat lost " + std::to_string(since_rl) + "ms");
+                EngageSafety("RL 推理心跳丢失 " + std::to_string(since_rl) + "ms");
                 return;
             }
         }
@@ -1081,8 +1217,8 @@ void RL_Real_AncnW1::EngageSafety(const std::string &reason)
     safety_reason_ = reason;
     tilt_counter_ = 0;
     safety_last_log_ms_ = SteadyMs();
-    ANCN_ERROR("ROBOT") << "⚠ SAFETY ENGAGED: " << reason
-              << " → switching to damping descent (press 5 to release)" << std::endl;
+    ANCN_ERROR("ROBOT") << "⚠ 安全态触发: " << reason
+              << " → 切换阻尼缓降（按 5 解除）" << std::endl;
 }
 
 void RL_Real_AncnW1::OverwriteToDampingCommand()
@@ -1173,9 +1309,9 @@ void RL_Real_AncnW1::AssembleRunFrames(
 
     // 2) Kp/Kd **原样透传**，不要清零！
     //
-    //    依据 config.yaml 注释："position term twice (output_dof_tau +
-    //    SetCommand's kp*(cmd_q - q)), so effective stiffness/damping = 2x，
-    //    legs 40/1.0 == Isaac stiffness 80 / damping 2.0"
+    //    依据 config.yaml 注释（英文原文转述）：位置项会被计算两次
+    //    （output_dof_tau + SetCommand 里的 kp*(cmd_q - q)），
+    //    因此等效刚度/阻尼 = 2 倍：legs 40/1.0 == Isaac 的 stiffness 80 / damping 2.0
     //
     //    推导（手册 §3.1 阻抗模型）：
     //      电机力矩 = Kp*(q_cmd - q_fb) + Kd*(dq_cmd - dq_fb) + tau_ff
@@ -1188,7 +1324,7 @@ void RL_Real_AncnW1::AssembleRunFrames(
     // 3) 每条总线一帧
     for (int bus = 0; bus < kJointBusCount; ++bus)
     {
-        driver_.BuildRunFrame(bus_ids[bus], bus_cmds[bus], msgid, &(*frames)[bus]);
+        driver_.BuildRunFrame(static_cast<uint8_t>(bus), bus_ids[bus], bus_cmds[bus], msgid, &(*frames)[bus]);
     }
 }
 
@@ -1245,7 +1381,7 @@ void RL_Real_AncnW1::RunModel()
 }  // namespace ancn_w1
 
 // ============================================================================
-// main
+// main（程序入口）
 // ============================================================================
 
 // ============================================================================
@@ -1302,6 +1438,6 @@ int main(int argc, char **argv)
         sleep(1);
     }
 
-    ANCN_INFO("MAIN") << "exiting...";
+    ANCN_INFO("MAIN") << "程序退出...";
     return 0;  // 返回后 node 析构 → 停循环 → 失能电机 → 关闭 CAN
 }

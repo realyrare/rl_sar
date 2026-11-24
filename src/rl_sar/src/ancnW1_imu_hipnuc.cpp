@@ -93,7 +93,7 @@ bool AncnW1HipnucImu::Open(const Config &cfg)
     fd_ = open(cfg_.port.c_str(), O_RDONLY | O_NOCTTY | O_NONBLOCK);
     if (fd_ < 0)
     {
-        ANCN_ERROR("IMU") << "cannot open '" << cfg_.port
+        ANCN_ERROR("IMU") << "无法打开串口 '" << cfg_.port
                   << "': " << std::strerror(errno) << std::endl;
         return false;
     }
@@ -103,7 +103,7 @@ bool AncnW1HipnucImu::Open(const Config &cfg)
     termios tio{};
     if (tcgetattr(fd_, &tio) != 0)
     {
-        ANCN_ERROR("IMU") << "tcgetattr failed on '" << cfg_.port << "'"
+        ANCN_ERROR("IMU") << "tcgetattr 失败: '" << cfg_.port << "'"
                   << std::endl;
         close(fd_);
         fd_ = -1;
@@ -118,7 +118,7 @@ bool AncnW1HipnucImu::Open(const Config &cfg)
     tio.c_cc[VTIME] = 0; // 非阻塞轮询，由本线程 sleep 控制节奏
     if (tcsetattr(fd_, TCSANOW, &tio) != 0)
     {
-        ANCN_ERROR("IMU") << "tcsetattr failed on '" << cfg_.port << "'"
+        ANCN_ERROR("IMU") << "tcsetattr 失败: '" << cfg_.port << "'"
                   << std::endl;
         close(fd_);
         fd_ = -1;
@@ -128,8 +128,8 @@ bool AncnW1HipnucImu::Open(const Config &cfg)
 
     running_ = true;
     thread_ = std::thread(&AncnW1HipnucImu::ReadLoop, this);
-    ANCN_INFO("IMU") << "opened '" << port_name_ << "' @" << cfg_.baud
-              << " (expect HI91@100Hz default)" << std::endl;
+    ANCN_INFO("IMU") << "已打开串口 '" << port_name_ << "' @" << cfg_.baud
+              << "（期望 HI91 帧 @100Hz）" << std::endl;
     return true;
 }
 
@@ -149,8 +149,8 @@ void AncnW1HipnucImu::Close()
         close(fd_);
         fd_ = -1;
     }
-    ANCN_INFO("IMU") << "closed '" << port_name_ << "' (frames="
-              << frame_count_ << ", bad=" << bad_frame_count_ << ")" << std::endl;
+    ANCN_INFO("IMU") << "已关闭串口 '" << port_name_ << "'（帧数="
+              << frame_count_ << "，坏帧=" << bad_frame_count_ << ")" << std::endl;
 }
 
 // ============================================================================
@@ -170,7 +170,7 @@ void AncnW1HipnucImu::ReadLoop()
         {
             if (errno != EAGAIN && errno != EWOULDBLOCK)
             {
-                ANCN_WARN("IMU") << "read error: "
+                ANCN_WARN("IMU") << "串口读取错误: "
                           << std::strerror(errno) << std::endl;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(2));

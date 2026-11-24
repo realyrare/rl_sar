@@ -77,7 +77,7 @@ bool CanInterface::Open(const std::string &ifname)
     // 重复打开保护：同一个对象不允许持有两个 fd
     if (sock_ >= 0)
     {
-        ANCN_ERROR("CAN") << "already opened on " << ifname_ << std::endl;
+        ANCN_ERROR("CAN") << "接口已打开过: " << ifname_ << std::endl;
         return false;
     }
 
@@ -90,8 +90,8 @@ bool CanInterface::Open(const std::string &ifname)
     sock_ = socket(PF_CAN, SOCK_RAW, CAN_RAW);
     if (sock_ < 0)
     {
-        ANCN_ERROR("CAN") << "socket() failed: " << strerror(errno)
-                  << " (need CAP_NET_RAW or root)" << std::endl;
+        ANCN_ERROR("CAN") << "socket() 创建失败: " << strerror(errno)
+                  << "（需要 CAP_NET_RAW 权限或 root 运行）" << std::endl;
         sock_ = -1;
         return false;
     }
@@ -102,8 +102,8 @@ bool CanInterface::Open(const std::string &ifname)
     int enable_fd = 1;
     if (setsockopt(sock_, SOL_CAN_RAW, CAN_RAW_FD_FRAMES, &enable_fd, sizeof(enable_fd)) < 0)
     {
-        ANCN_ERROR("CAN") << "setsockopt(CAN_RAW_FD_FRAMES) failed: "
-                  << strerror(errno) << " (kernel/module may not support CAN-FD)" << std::endl;
+        ANCN_ERROR("CAN") << "setsockopt(CAN_RAW_FD_FRAMES) 失败: "
+                  << strerror(errno) << "（内核或模块可能不支持 CAN-FD）" << std::endl;
         Close();
         return false;
     }
@@ -116,8 +116,8 @@ bool CanInterface::Open(const std::string &ifname)
     ifr.ifr_name[IFNAMSIZ - 1] = '\0';
     if (ioctl(sock_, SIOCGIFINDEX, &ifr) < 0)
     {
-        ANCN_ERROR("CAN") << "ioctl(SIOCGIFINDEX) for " << ifname
-                  << " failed: " << strerror(errno) << std::endl;
+        ANCN_ERROR("CAN") << "ioctl(SIOCGIFINDEX) 查询接口 " << ifname
+                  << " 失败: " << strerror(errno) << std::endl;
         Close();
         return false;
     }
@@ -129,8 +129,8 @@ bool CanInterface::Open(const std::string &ifname)
     addr.can_ifindex = ifr.ifr_ifindex;
     if (bind(sock_, reinterpret_cast<struct sockaddr *>(&addr), sizeof(addr)) < 0)
     {
-        ANCN_ERROR("CAN") << "bind() to " << ifname
-                  << " failed: " << strerror(errno) << std::endl;
+        ANCN_ERROR("CAN") << "bind() 绑定 " << ifname
+                  << " 失败: " << strerror(errno) << std::endl;
         Close();
         return false;
     }
@@ -141,8 +141,8 @@ bool CanInterface::Open(const std::string &ifname)
     setsockopt(sock_, SOL_SOCKET, SO_SNDTIMEO, &send_tv, sizeof(send_tv));
     setsockopt(sock_, SOL_SOCKET, SO_RCVTIMEO, &recv_tv, sizeof(recv_tv));
 
-    ANCN_INFO("CAN") << "opened " << ifname
-              << " (CAN-FD, 1Mbps arb / 5Mbps data)" << std::endl;
+    ANCN_INFO("CAN") << "已打开 " << ifname
+              << "（CAN-FD，仲裁域 1Mbps / 数据域 5Mbps）" << std::endl;
     return true;
 }
 
@@ -387,9 +387,9 @@ void CanInterface::ReceiveLoop()
             {
                 ANCN_WARN("CAN") << "rx frame can_id=0x" << std::hex
                                  << (frame.can_id & 0x1FFFFFFFU) << std::dec
-                                 << " len=" << static_cast<int>(frame.len)
-                                 << " does not map to a motor id (expect 1~16); "
-                                    "later ones only bump err=";
+                                 << " 长度=" << static_cast<int>(frame.len)
+                                 << "，不对应任何电机 ID（期望 1~16）; "
+                                    "后续仅累加错误计数 err=";
             }
             continue;
         }

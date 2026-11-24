@@ -206,10 +206,10 @@ void Blackbox::Init(const std::string &dir, int ring_seconds, int sample_hz,
     trigger_ms_ = 0;
     inited_ = true;
 
-    ANCN_INFO("BB") << "blackbox ready: " << ring_seconds << "s @ " << sample_hz
-                    << "Hz (" << cap_ << " frames, ~"
-                    << (cap_ * sizeof(BlackboxFrame) / 1024) << " KiB), dir=" << dir_
-                    << ", post_trigger=" << post_trigger_ms_ << "ms";
+    ANCN_INFO("BB") << "黑匣子就绪: " << ring_seconds << "秒 @ " << sample_hz
+                    << "Hz（" << cap_ << " 帧，约 "
+                    << (cap_ * sizeof(BlackboxFrame) / 1024) << " KiB），目录=" << dir_
+                    << "，触发后录制=" << post_trigger_ms_ << "ms";
 }
 
 void Blackbox::Push(const BlackboxFrame &f)
@@ -250,8 +250,8 @@ void Blackbox::Trigger(const std::string &reason)
     trigger_ms_ = last_push_ms_ >= 0 ? last_push_ms_ : SteadyMs();
     reason_ = reason;
 
-    ANCN_WARN("BB") << "triggered: " << reason << " — recording "
-                    << post_trigger_ms_ << "ms more before dump";
+    ANCN_WARN("BB") << "黑匣子触发: " << reason << " — 再录 "
+                    << post_trigger_ms_ << "ms 后导出";
 }
 
 void Blackbox::Tick(int64_t now_ms)
@@ -280,8 +280,8 @@ void Blackbox::Flush(const std::string &reason)
     //   缓冲可能只攒到容量的 30%，若跳过就等于把唯一的证据丢了。
     if (!pending_ && count_ < cap_ / 2)
     {
-        ANCN_INFO("BB") << "skip flush (" << count_ << " frames < " << (cap_ / 2)
-                        << "), keeping previous dump only";
+        ANCN_INFO("BB") << "跳过导出（" << count_ << " 帧 < " << (cap_ / 2)
+                        << "），仅保留上一次导出";
         return;
     }
 
@@ -309,8 +309,8 @@ void Blackbox::Dump()
     std::FILE *fp = std::fopen(path.c_str(), "w");
     if (fp == nullptr)
     {
-        ANCN_ERROR("BB") << "cannot open dump file '" << path << "' — data lost ("
-                         << count_ << " frames)";
+        ANCN_ERROR("BB") << "无法打开导出文件 '" << path << "' — 数据丢失（"
+                         << count_ << " 帧）";
         pending_ = false;
         return;
     }
@@ -338,7 +338,7 @@ void Blackbox::Dump()
     count_ = 0;
     last_push_ms_ = -1;
 
-    ANCN_INFO("BB") << "dumped " << n << " frames → " << path;
+    ANCN_INFO("BB") << "已导出 " << n << " 帧 → " << path;
 }
 
 }  // namespace ancn_w1

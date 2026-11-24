@@ -8,21 +8,20 @@
  *
  * 硬件（2026-11-10 架构定型）：
  *   - 12 个智身新创关节电机 → **2 条 CAN-FD**（每条 6 个，恰好一帧 6 槽位，解决 Q2）
- *   - 4 个轮毂电机 → **CANopen**（独立总线，经典 CAN，CiA402）
+ *   - 4 个意优轮毂电机 → **第三路 CAN-FD can2**（意优协议 V1.0，PV 速度模式，
+ *     见 docs/yiyou_wheel_protocol.md 与 ancnW1_wheel_driver.hpp）
  *   - IMU：Hipnuc 超核电子 CH0X0/HI 系列模块，**RS-485** 物理层 + 原生串口协议
  *     （协议见 include/ancnW1_imu_hipnuc.hpp，手册《imu_cum_cn Rev 1.2》）
  *
  * 总线拓扑：
  *   can0 (CAN-FD, 1M/5M) ── 关节 1~6   （policy 0~5， 建议 FL+FR）
  *   can1 (CAN-FD, 1M/5M) ── 关节 7~12  （policy 6~11，建议 HL+HR）
- *   can2 (CANopen, 1M)   ── 轮毂节点 1~4（policy 12~15）
+ *   can2 (CAN-FD, 1M/5M) ── 意优轮毂 1~4（policy 12~15，PV 速度模式）
  *   /dev/ttyUSB* (RS-485) ── IMU
  *
- * 待 BOM 确认（厂商）：
- *   - 12 个关节电机的具体型号 → torque_limits / KD_MAX
- *   - 轮毂 CANopen 是否标准 CiA402 → 需 EDS 文件（PDO 映射）
- *   - 电机 CAN ID 分配方式（出厂默认 0x03，需重设为每条总线 1~6）
- *   - 反馈帧 CAN ID（每电机独立 / 共用）
+ * 轮毂实现前待上电核对（README Q6）：
+ *   - MIT 广播槽位 ↔ 设备 ID 映射（PV 模式不受影响）
+ *   - 主站打包区间须与电机 Pn3 一致（base.yaml wheel_thresholds）
  */
 
 #ifndef RL_REAL_ANCNW1_HPP
@@ -35,6 +34,7 @@
 
 #include "ancnW1_can_interface.hpp"
 #include "ancnW1_motor_driver.hpp"
+#include "ancnW1_wheel_driver.hpp"
 #include "ancnW1_imu_hipnuc.hpp"
 #include "ancnW1_motor_fsm.hpp"
 #include "ancnW1_blackbox.hpp"
@@ -105,9 +105,9 @@ private:
         std::array<std::array<uint8_t, CanInterface::kMaxFrameLen>, kJointBusCount> *frames,
         uint16_t msgid);
 
-    /// 轮毂 CANopen 指令占位：驱动未实现前只做限流告警，不发任何帧
-    /// （AUTOSAR 风格：宁可不动轮子，也不发半实现的 CANopen 帧）
-    void WheelCommandStub(const RobotCommand<float> *command);
+    /// 轮毂指令下发：PV 速度模式（0x80+N float）—— policy 12~15 的 dq 直接映射
+    /// （MIT 广播为调试/降级档，见 ancnW1_wheel_driver.hpp）
+    void SendWheelCommands(const RobotCommand<float> *command);
 
     /// policy 顺序的腿关节索引 → (总线索引, 电机 ID)；来自 base.yaml 的 leg_motor_map
     void PolicyLegToBusMotor(int policy_idx, int *bus, uint8_t *motor_id) const;
@@ -161,12 +161,17 @@ private:
     std::array<std::unique_ptr<MotorFsm>, kJointBusCount> motor_fsm_;   ///< 每条总线一套状态机
     MotorDriver driver_;           ///< 电机协议封装（两条总线共用阈值表：ID 1~6 同型号假设）
     std::unique_ptr<AncnW1HipnucImu> imu_;  ///< Hipnuc RS-485 IMU（含接收线程）
-    bool wheel_cmd_warned_ = false;         ///< 轮毂占位告警只打一次
+
+    // ===== 轮毂（意优协议，can2，见 ancnW1_wheel_driver.hpp） =====
+    std::unique_ptr<CanInterface> wheel_can_;      ///< 第三路 CAN-FD（can2）
+    std::unique_ptr<YiyouWheelDriver> wheel_driver_;
+    bool wheel_can_opened_ = false;                ///< can2 打开成功（失败不阻塞腿关节）
+    bool wheel_enabled_ = false;                   ///< 已广播使能
 
     /// 缓存 base.yaml 的 leg_motor_map（policy 0~11 → {总线索引, 电机 ID}）。
     /// 构造时读一次：GetState/SetCommand 都在 200Hz 热路径上，不能每 tick 解析 YAML。
     std::vector<std::vector<int>> leg_motor_map_;
-    std::vector<int> wheel_node_ids_;       ///< CANopen 节点号（缓存，暂未使用）
+    std::vector<int> wheel_node_ids_;       ///< 轮毂设备 ID 1~4（缓存，policy 12~15 对应）
 
     // ===== 控制循环 =====
     std::shared_ptr<LoopFunc> loop_keyboard_;

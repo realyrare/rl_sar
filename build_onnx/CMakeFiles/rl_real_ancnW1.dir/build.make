@@ -111,10 +111,24 @@ CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_driver.cpp.s: cmake_force
 	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --green "Compiling CXX source to assembly CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_driver.cpp.s"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S /home/ancn/myrobotcode/rl_sar/src/rl_sar/src/ancnW1_motor_driver.cpp -o CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_driver.cpp.s
 
+CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_wheel_driver.cpp.o: CMakeFiles/rl_real_ancnW1.dir/flags.make
+CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_wheel_driver.cpp.o: /home/ancn/myrobotcode/rl_sar/src/rl_sar/src/ancnW1_wheel_driver.cpp
+CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_wheel_driver.cpp.o: CMakeFiles/rl_real_ancnW1.dir/compiler_depend.ts
+	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --green --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=$(CMAKE_PROGRESS_4) "Building CXX object CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_wheel_driver.cpp.o"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_wheel_driver.cpp.o -MF CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_wheel_driver.cpp.o.d -o CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_wheel_driver.cpp.o -c /home/ancn/myrobotcode/rl_sar/src/rl_sar/src/ancnW1_wheel_driver.cpp
+
+CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_wheel_driver.cpp.i: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --green "Preprocessing CXX source to CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_wheel_driver.cpp.i"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -E /home/ancn/myrobotcode/rl_sar/src/rl_sar/src/ancnW1_wheel_driver.cpp > CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_wheel_driver.cpp.i
+
+CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_wheel_driver.cpp.s: cmake_force
+	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --green "Compiling CXX source to assembly CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_wheel_driver.cpp.s"
+	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -S /home/ancn/myrobotcode/rl_sar/src/rl_sar/src/ancnW1_wheel_driver.cpp -o CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_wheel_driver.cpp.s
+
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_fsm.cpp.o: CMakeFiles/rl_real_ancnW1.dir/flags.make
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_fsm.cpp.o: /home/ancn/myrobotcode/rl_sar/src/rl_sar/src/ancnW1_motor_fsm.cpp
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_fsm.cpp.o: CMakeFiles/rl_real_ancnW1.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --green --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=$(CMAKE_PROGRESS_4) "Building CXX object CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_fsm.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --green --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=$(CMAKE_PROGRESS_5) "Building CXX object CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_fsm.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_fsm.cpp.o -MF CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_fsm.cpp.o.d -o CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_fsm.cpp.o -c /home/ancn/myrobotcode/rl_sar/src/rl_sar/src/ancnW1_motor_fsm.cpp
 
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_fsm.cpp.i: cmake_force
@@ -128,7 +142,7 @@ CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_fsm.cpp.s: cmake_force
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_imu_hipnuc.cpp.o: CMakeFiles/rl_real_ancnW1.dir/flags.make
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_imu_hipnuc.cpp.o: /home/ancn/myrobotcode/rl_sar/src/rl_sar/src/ancnW1_imu_hipnuc.cpp
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_imu_hipnuc.cpp.o: CMakeFiles/rl_real_ancnW1.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --green --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=$(CMAKE_PROGRESS_5) "Building CXX object CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_imu_hipnuc.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --green --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=$(CMAKE_PROGRESS_6) "Building CXX object CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_imu_hipnuc.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_imu_hipnuc.cpp.o -MF CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_imu_hipnuc.cpp.o.d -o CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_imu_hipnuc.cpp.o -c /home/ancn/myrobotcode/rl_sar/src/rl_sar/src/ancnW1_imu_hipnuc.cpp
 
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_imu_hipnuc.cpp.i: cmake_force
@@ -142,7 +156,7 @@ CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_imu_hipnuc.cpp.s: cmake_force
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_log.cpp.o: CMakeFiles/rl_real_ancnW1.dir/flags.make
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_log.cpp.o: /home/ancn/myrobotcode/rl_sar/src/rl_sar/src/ancnW1_log.cpp
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_log.cpp.o: CMakeFiles/rl_real_ancnW1.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --green --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=$(CMAKE_PROGRESS_6) "Building CXX object CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_log.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --green --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=$(CMAKE_PROGRESS_7) "Building CXX object CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_log.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_log.cpp.o -MF CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_log.cpp.o.d -o CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_log.cpp.o -c /home/ancn/myrobotcode/rl_sar/src/rl_sar/src/ancnW1_log.cpp
 
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_log.cpp.i: cmake_force
@@ -156,7 +170,7 @@ CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_log.cpp.s: cmake_force
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_blackbox.cpp.o: CMakeFiles/rl_real_ancnW1.dir/flags.make
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_blackbox.cpp.o: /home/ancn/myrobotcode/rl_sar/src/rl_sar/src/ancnW1_blackbox.cpp
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_blackbox.cpp.o: CMakeFiles/rl_real_ancnW1.dir/compiler_depend.ts
-	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --green --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=$(CMAKE_PROGRESS_7) "Building CXX object CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_blackbox.cpp.o"
+	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --green --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=$(CMAKE_PROGRESS_8) "Building CXX object CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_blackbox.cpp.o"
 	/usr/bin/c++ $(CXX_DEFINES) $(CXX_INCLUDES) $(CXX_FLAGS) -MD -MT CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_blackbox.cpp.o -MF CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_blackbox.cpp.o.d -o CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_blackbox.cpp.o -c /home/ancn/myrobotcode/rl_sar/src/rl_sar/src/ancnW1_blackbox.cpp
 
 CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_blackbox.cpp.i: cmake_force
@@ -172,6 +186,7 @@ rl_real_ancnW1_OBJECTS = \
 "CMakeFiles/rl_real_ancnW1.dir/src/rl_real_ancnW1.cpp.o" \
 "CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_can_interface.cpp.o" \
 "CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_driver.cpp.o" \
+"CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_wheel_driver.cpp.o" \
 "CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_fsm.cpp.o" \
 "CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_imu_hipnuc.cpp.o" \
 "CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_log.cpp.o" \
@@ -183,6 +198,7 @@ rl_real_ancnW1_EXTERNAL_OBJECTS =
 bin/rl_real_ancnW1: CMakeFiles/rl_real_ancnW1.dir/src/rl_real_ancnW1.cpp.o
 bin/rl_real_ancnW1: CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_can_interface.cpp.o
 bin/rl_real_ancnW1: CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_driver.cpp.o
+bin/rl_real_ancnW1: CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_wheel_driver.cpp.o
 bin/rl_real_ancnW1: CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_motor_fsm.cpp.o
 bin/rl_real_ancnW1: CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_imu_hipnuc.cpp.o
 bin/rl_real_ancnW1: CMakeFiles/rl_real_ancnW1.dir/src/ancnW1_log.cpp.o
@@ -196,7 +212,7 @@ bin/rl_real_ancnW1: /home/ancn/myrobotcode/rl_sar/library/inference_runtime/onnx
 bin/rl_real_ancnW1: /usr/lib/x86_64-linux-gnu/libpython3.10.so
 bin/rl_real_ancnW1: /usr/lib/x86_64-linux-gnu/libtbb.so.12.5
 bin/rl_real_ancnW1: CMakeFiles/rl_real_ancnW1.dir/link.txt
-	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --green --bold --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=$(CMAKE_PROGRESS_8) "Linking CXX executable bin/rl_real_ancnW1"
+	@$(CMAKE_COMMAND) -E cmake_echo_color --switch=$(COLOR) --green --bold --progress-dir=/home/ancn/myrobotcode/rl_sar/build_onnx/CMakeFiles --progress-num=$(CMAKE_PROGRESS_9) "Linking CXX executable bin/rl_real_ancnW1"
 	$(CMAKE_COMMAND) -E cmake_link_script CMakeFiles/rl_real_ancnW1.dir/link.txt --verbose=$(VERBOSE)
 
 # Rule to build all files generated by this target.

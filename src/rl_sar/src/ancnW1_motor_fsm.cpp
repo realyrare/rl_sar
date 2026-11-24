@@ -37,8 +37,8 @@ namespace ancn_w1
  *       若厂商答复需要拆多条 CAN 总线（README §待确认问题 Q2），
  *       应调用 SetMotorIds() 覆盖成实际编号。
  */
-MotorFsm::MotorFsm(CanInterface *can, MotorDriver *driver)
-    : can_(can), driver_(driver)
+MotorFsm::MotorFsm(CanInterface *can, MotorDriver *driver, uint8_t bus)
+    : can_(can), driver_(driver), bus_(bus)
 {
     // 默认 ancnW1 = 电机 1-16
     for (size_t i = 0; i < CanInterface::kMaxMotorId; ++i)
@@ -118,13 +118,13 @@ void MotorFsm::Enable()
 {
     if (state_ == MotorFsmState::Fault)
     {
-        ANCN_ERROR("FSM") << "cannot Enable from Fault; call ClearFault() first" << std::endl;
+        ANCN_ERROR("FSM") << "故障态禁止使能，请先调用 ClearFault()" << std::endl;
         return;
     }
     SendCommandFrames(0xFC);  // 使能指令码（手册 §3.3.1.1）
     state_ = MotorFsmState::Enabling;
     state_enter_time_ = std::chrono::steady_clock::now();
-    ANCN_INFO("FSM") << "Enable() → Enabling" << std::endl;
+    ANCN_INFO("FSM") << "使能请求 → Enabling" << std::endl;
 }
 
 /**
@@ -139,7 +139,7 @@ void MotorFsm::Disable()
     SendCommandFrames(0xFD);  // 失能指令码（手册 §3.3.1.2）
     state_ = MotorFsmState::Disabling;
     state_enter_time_ = std::chrono::steady_clock::now();
-    ANCN_INFO("FSM") << "Disable() → Disabling" << std::endl;
+    ANCN_INFO("FSM") << "失能请求 → Disabling" << std::endl;
 }
 
 /**
@@ -158,13 +158,13 @@ void MotorFsm::Zero()
 {
     if (state_ != MotorFsmState::Enabled)
     {
-        ANCN_ERROR("FSM") << "Zero() requires Enabled state, currently " << StateName(state_) << std::endl;
+        ANCN_ERROR("FSM") << "设零位要求已使能状态，当前为 " << StateName(state_) << std::endl;
         return;
     }
     SendCommandFrames(0xEF);  // 设零位指令码（手册 §3.3.1.4）
     state_ = MotorFsmState::Zeroing;
     state_enter_time_ = std::chrono::steady_clock::now();
-    ANCN_INFO("FSM") << "Zero() → Zeroing" << std::endl;
+    ANCN_INFO("FSM") << "设零位请求 → Zeroing" << std::endl;
 }
 
 /**
@@ -182,7 +182,7 @@ void MotorFsm::ClearFault()
 {
     state_ = MotorFsmState::Disabled;
     state_enter_time_ = std::chrono::steady_clock::now();
-    ANCN_INFO("FSM") << "ClearFault() → Disabled" << std::endl;
+    ANCN_INFO("FSM") << "故障已清除 → Disabled" << std::endl;
 }
 
 /**
@@ -271,23 +271,22 @@ void MotorFsm::Tick()
                 // 从未收到过：ID 配错 / 未接线 / 未上电
                 // 最常见的原因：电机仍是出厂 CANID = 0x03，6 个电机全挤在同一个
                 // ID 上，只有被当成 slot 3 的那个"看起来活着"，其余永远收不到反馈。
-                ANCN_ERROR("FSM") << "motor " << static_cast<int>(mid)
-                                  << " feedback never received → Fault "
-                                  << "(most likely CANID is still the factory 0x03: "
-                                     "reassign to 1~6 one motor at a time first)";
+                ANCN_ERROR("FSM") << "电机 " << static_cast<int>(mid)
+                                  << " 从未收到反馈 → 故障"
+                                  << "（很可能 CANID 仍为出厂值 0x03: 请先逐个电机改设为 1~6）";
             }
             else
             {
                 // 运行中掉线：线松 / 总线断 / 电机保护性失能后停止发帧
-                ANCN_ERROR("FSM") << "motor " << static_cast<int>(mid) << " feedback stale "
-                                  << age.count() << "ms (limit "
-                                  << feedback_timeout.count() << "ms) → Fault";
+                ANCN_ERROR("FSM") << "电机 " << static_cast<int>(mid) << " 反馈超时 "
+                                  << age.count() << "ms（阈值 "
+                                  << feedback_timeout.count() << "ms）→ 故障";
             }
             return;
         }
 
         MotorFeedback fb;
-        if (!driver_->ParseFeedback(mid, raw.data(), raw.size(), &fb))
+        if (!driver_->ParseFeedback(bus_, mid, raw.data(), raw.size(), &fb))
         {
             continue;
         }
@@ -314,9 +313,9 @@ void MotorFsm::Tick()
 
             RecordFault(mid, ft);
             state_ = MotorFsmState::Fault;
-            ANCN_ERROR("FSM") << "motor " << static_cast<int>(mid)
-                      << " fault 0x" << std::hex << static_cast<int>(fb.status)
-                      << " (" << StateName(state_) << " → Fault)" << std::dec << std::endl;
+            ANCN_ERROR("FSM") << "电机 " << static_cast<int>(mid)
+                      << " 故障字 0x" << std::hex << static_cast<int>(fb.status)
+                      << "（" << StateName(state_) << " → 故障）" << std::dec << std::endl;
             return;
         }
     }
@@ -331,13 +330,13 @@ void MotorFsm::Tick()
             if (elapsed >= kEnableSettleTime)
             {
                 state_ = MotorFsmState::Enabled;
-                ANCN_INFO("FSM") << "all motors enabled → Enabled" << std::endl;
+                ANCN_INFO("FSM") << "全部电机已使能 → Enabled" << std::endl;
             }
         }
         else if (elapsed > std::chrono::milliseconds(2000))
         {
             // 2 秒还没全部使能 → 故障
-            ANCN_ERROR("FSM") << "Enable timeout (2s), not all motors enabled → Fault" << std::endl;
+            ANCN_ERROR("FSM") << "使能超时（2s），未全部使能 → 故障" << std::endl;
             state_ = MotorFsmState::Fault;
         }
         break;
@@ -350,11 +349,11 @@ void MotorFsm::Tick()
         if (AllMotorsHaveBit(0x01, false))
         {
             state_ = MotorFsmState::Disabled;
-            ANCN_INFO("FSM") << "all motors disabled → Disabled" << std::endl;
+            ANCN_INFO("FSM") << "全部电机已失能 → Disabled" << std::endl;
         }
         else if (elapsed > std::chrono::milliseconds(2000))
         {
-            ANCN_ERROR("FSM") << "Disable timeout → Fault" << std::endl;
+            ANCN_ERROR("FSM") << "失能超时 → 故障" << std::endl;
             state_ = MotorFsmState::Fault;
         }
         break;
@@ -365,7 +364,7 @@ void MotorFsm::Tick()
             // 设零位完成 → 重新发一帧使能保持使能态
             SendCommandFrames(0xFC);
             state_ = MotorFsmState::Enabled;
-            ANCN_INFO("FSM") << "Zero done → Enabled" << std::endl;
+            ANCN_INFO("FSM") << "设零位完成 → Enabled" << std::endl;
         }
         break;
 
@@ -478,7 +477,7 @@ bool MotorFsm::AllMotorsHaveBit(uint8_t bit_mask, bool set) const
         }
 
         MotorFeedback fb;
-        if (!driver_->ParseFeedback(mid, raw.data(), raw.size(), &fb))
+        if (!driver_->ParseFeedback(bus_, mid, raw.data(), raw.size(), &fb))
         {
             continue;  // 解析失败同样按未满足处理
         }
