@@ -96,6 +96,27 @@ set(INFERENCE_RUNTIME_DIR "${PROJECT_ROOT_DIR}/library/inference_runtime")
 option(ENABLE_TORCH_BACKEND "使用 LibTorch 后端（.pt）" ON)
 option(ENABLE_ONNX_BACKEND "使用 ONNX Runtime 后端（.onnx）" ON)
 
+# ========================
+# 按产品选择构建目标（BUILD_ROBOTS）
+#   默认 ALL = 构建全部机器人可执行文件；
+#   指定单个或多个产品（分号分隔）时，其他产品的目标根本不会生成，
+#   产物目录只包含所需内容：
+#     cmake -DBUILD_ROBOTS=ancnW1 ..           # 只构建 ancnW1
+#     cmake -DBUILD_ROBOTS="ancnW1;go2" ..     # 构建多个
+#     cmake -DBUILD_ROBOTS=ALL ..              # 构建全部（默认）
+#   已配置过的构建目录改此选项后无需删除，重新 cmake 一下即可。
+# ========================
+set(BUILD_ROBOTS "ALL" CACHE STRING
+    "构建哪些机器人产品（ALL，或分号分隔：a1/lite3/go2/g1/l4w4/d1/ancnW1）")
+
+foreach(_robot a1 lite3 go2 g1 l4w4 d1 ancnW1)
+    if(BUILD_ROBOTS STREQUAL "ALL" OR "${_robot}" IN_LIST BUILD_ROBOTS)
+        set(_BUILD_${_robot} ON)
+    else()
+        set(_BUILD_${_robot} OFF)
+    endif()
+endforeach()
+
 # ONNX Runtime Setup
 set(USE_ONNX "OFF")
 set(ONNX_RUNTIME_LIB "")
@@ -451,7 +472,7 @@ if(NOT USE_CMAKE)
 endif()
 
 # executable for rl real a1
-if(SYSTEM_TYPE STREQUAL "Linux")
+if(SYSTEM_TYPE STREQUAL "Linux" AND _BUILD_a1)
     add_executable(rl_real_a1 src/rl_real_a1.cpp)
     target_link_libraries(rl_real_a1
         ${UNITREE_A1_LIBS}
@@ -472,7 +493,7 @@ if(SYSTEM_TYPE STREQUAL "Linux")
     endif()
 endif()
 
-if(SYSTEM_TYPE STREQUAL "Linux")
+if(SYSTEM_TYPE STREQUAL "Linux" AND _BUILD_lite3)
     add_executable(rl_real_lite3
         src/rl_real_lite3.cpp
         ${GAMEPAD_SRC}
@@ -500,7 +521,7 @@ if(SYSTEM_TYPE STREQUAL "Linux")
 endif()
 
 # executable for rl real go2
-if(SYSTEM_TYPE STREQUAL "Linux")
+if(SYSTEM_TYPE STREQUAL "Linux" AND _BUILD_go2)
     add_executable(rl_real_go2 src/rl_real_go2.cpp)
     target_link_libraries(rl_real_go2
         unitree_sdk2
@@ -526,7 +547,7 @@ if(SYSTEM_TYPE STREQUAL "Linux")
 endif()
 
 # executable for rl real g1
-if(SYSTEM_TYPE STREQUAL "Linux")
+if(SYSTEM_TYPE STREQUAL "Linux" AND _BUILD_g1)
     add_executable(rl_real_g1 src/rl_real_g1.cpp)
     target_link_libraries(rl_real_g1
         unitree_sdk2
@@ -552,7 +573,7 @@ if(SYSTEM_TYPE STREQUAL "Linux")
 endif()
 
 # executable for rl real l4w4
-if(SYSTEM_TYPE STREQUAL "Linux")
+if(SYSTEM_TYPE STREQUAL "Linux" AND _BUILD_l4w4)
     add_executable(rl_real_l4w4 src/rl_real_l4w4.cpp)
     target_link_libraries(rl_real_l4w4
         l4w4_sdk
@@ -574,7 +595,7 @@ if(SYSTEM_TYPE STREQUAL "Linux")
 endif()
 
 # executable for rl real d1
-if(SYSTEM_TYPE STREQUAL "Linux")
+if(SYSTEM_TYPE STREQUAL "Linux" AND _BUILD_d1)
     add_executable(rl_real_d1 src/rl_real_d1.cpp)
     target_link_libraries(rl_real_d1
         ${AGIBOT_D1_LIBS}
@@ -600,7 +621,7 @@ if(SYSTEM_TYPE STREQUAL "Linux")
 endif()
 
 # executable for rl real ancnW1 (CAN-FD, 16 关节电机：12 腿 + 4 轮)
-if(SYSTEM_TYPE STREQUAL "Linux")
+if(SYSTEM_TYPE STREQUAL "Linux" AND _BUILD_ancnW1)
     add_executable(rl_real_ancnW1
         src/rl_real_ancnW1.cpp
         src/ancnw1/transport/ancnW1_can_interface.cpp
@@ -802,6 +823,7 @@ message(STATUS "System: ${SYSTEM_TYPE}")
 message(STATUS "Architecture: ${CMAKE_SYSTEM_PROCESSOR}")
 message(STATUS "C++ Standard: ${CMAKE_CXX_STANDARD}")
 message(STATUS "Build Type: ${CMAKE_BUILD_TYPE}")
+message(STATUS "BUILD_ROBOTS: ${BUILD_ROBOTS}")
 message(STATUS "Compiler: ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}")
 message(STATUS "USE_CMAKE: ${USE_CMAKE}")
 message(STATUS "----------------------------------------")
