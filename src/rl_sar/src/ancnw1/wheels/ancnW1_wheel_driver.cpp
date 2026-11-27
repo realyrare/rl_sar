@@ -15,6 +15,7 @@
 namespace ancn_w1
 {
 
+/// @brief 构造：绑定 CAN 接口（不打开总线，打开由上层 CanInterface 负责）
 YiyouWheelDriver::YiyouWheelDriver(CanInterface *can)
     : can_(can)
 {
@@ -24,6 +25,7 @@ YiyouWheelDriver::YiyouWheelDriver(CanInterface *can)
 // 定点映射（协议 §4.1.4，与 MotorDriver 16bit 映射同一数学，位宽参数化）
 // ============================================================================
 
+/// @brief 物理量 → 定点编码（16bit/12bit 通用）：越界钳位，退化区间返回中点编码
 uint32_t YiyouWheelDriver::FloatToUint(float x, float x_min, float x_max, int bits)
 {
     const float span = x_max - x_min;
@@ -38,6 +40,7 @@ uint32_t YiyouWheelDriver::FloatToUint(float x, float x_min, float x_max, int bi
     return static_cast<uint32_t>(std::lround(norm * scale));
 }
 
+/// @brief 定点编码 → 物理量（上行解码，输出钳位在 [x_min, x_max]）
 float YiyouWheelDriver::UintToFloat(uint32_t x_int, float x_min, float x_max, int bits)
 {
     const float span = x_max - x_min;
@@ -56,6 +59,7 @@ float YiyouWheelDriver::UintToFloat(uint32_t x_int, float x_min, float x_max, in
 
 namespace
 {
+/// @brief 发使能/失能广播帧（CAN ID 0x00，DLC=8，全轮统一动作）
 bool SendEnableFrame(CanInterface *can, uint8_t enable)
 {
     if (can == nullptr || !can->IsOpen())
@@ -70,11 +74,13 @@ bool SendEnableFrame(CanInterface *can, uint8_t enable)
 }
 }  // namespace
 
+/// @brief 使能全部轮毂（广播）
 bool YiyouWheelDriver::Enable()
 {
     return SendEnableFrame(can_, 0x01);
 }
 
+/// @brief 失能全部轮毂（广播；失能后电机自由态，注意坡道溜车）
 bool YiyouWheelDriver::Disable()
 {
     return SendEnableFrame(can_, 0x00);
@@ -84,6 +90,7 @@ bool YiyouWheelDriver::Disable()
 // PV 速度指令（协议 §4.1.2.3：CAN ID 0x80+N，Byte0-3 = float 目标速度，小端）
 // ============================================================================
 
+/// @brief PV 模式下发单轮速度指令（float 直传，先按 [v_min, v_max] 钳位防错倍率飞转）
 bool YiyouWheelDriver::SendPvCommand(uint8_t device_id, float target_vel)
 {
     if (can_ == nullptr || !can_->IsOpen())
@@ -110,6 +117,7 @@ bool YiyouWheelDriver::SendPvCommand(uint8_t device_id, float target_vel)
 // MIT 广播（协议 §4.1.2.1：CAN ID 0x80，8 槽 × 8 字节，12bit 位交叉）
 // ============================================================================
 
+/// @brief MIT 广播帧打包（0x80 + 8 槽 × 8B 位交叉；无效槽全 0 = kp0/kd0 自由态）
 bool YiyouWheelDriver::SendMitBroadcast(
     const std::array<MitCommand, kMaxDeviceId> &cmds, uint8_t valid_mask)
 {
@@ -158,6 +166,7 @@ bool YiyouWheelDriver::SendMitBroadcast(
 // 应答解析（协议 §4.1.3 + §4.1.4 上行）
 // ============================================================================
 
+/// @brief 解析 12 字节应答帧：pos/vel/tor 定点解码 + MOS/线圈温度 + 状态字 + 电压
 bool YiyouWheelDriver::ParseFeedback(const uint8_t *data, size_t len, Feedback *fb) const
 {
     if (data == nullptr || len < kFeedbackLen || fb == nullptr)
@@ -192,6 +201,7 @@ bool YiyouWheelDriver::ParseFeedback(const uint8_t *data, size_t len, Feedback *
     return true;
 }
 
+/// @brief 取指定轮毂的最新反馈并检查新鲜度（超 max_age 视为丢失，供安全判断）
 bool YiyouWheelDriver::GetLatestFeedbackFresh(uint8_t device_id, Feedback *fb,
                                               std::chrono::milliseconds max_age,
                                               std::chrono::milliseconds *age_out) const

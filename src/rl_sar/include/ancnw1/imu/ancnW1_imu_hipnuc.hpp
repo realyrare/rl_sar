@@ -38,9 +38,19 @@
 namespace ancn_w1
 {
 
+/**
+ * @brief Hipnuc 串口 IMU 驱动（ancnW1 唯一姿态源）
+ *
+ * 线程模型：Open() 启动后台接收线程（ReadLoop，阻塞读串口 → 帧同步 → CRC →
+ * 解析 HI91 → 安装角补偿），控制线程通过 GetData() 加锁取最新机体系数据。
+ * 三方数据全部带互斥保护；帧计数/坏帧计数为原子读，供 STATS 日志与共地诊断。
+ */
 class AncnW1HipnucImu
 {
 public:
+    /**
+     * @brief 运行参数（来自 base.yaml 的 imu_* 键）
+     */
     struct Config
     {
         std::string port;                    ///< 串口设备，如 /dev/ttyUSB0、RK3588 的 /dev/ttyS*
@@ -73,13 +83,17 @@ public:
     uint64_t BadFrameCount() const { return bad_frame_count_; }
 
 private:
+    /// 后台接收线程主循环：read → 累积缓冲 → 循环 TryParseFrame → 丢弃已消费字节
     void ReadLoop();
     /// 从累积缓冲解析出一帧并校验 CRC，返回消耗的字节数（0 = 数据不够 / 未找到帧头）
     size_t TryParseFrame(const std::vector<uint8_t> &buf, size_t begin, size_t end);
+    /// 遍历数据域子包（tag + 定长），只处理 HI91，成功后刷新机体系缓存
     void ProcessPayload(const uint8_t *payload, uint16_t len);
+    /// 解析 HI91 浮点帧：acc(G→m/s²)、gyr(deg/s→rad/s)、quat(WXYZ 直取)
     void ParseHi91(const uint8_t *p);
     /// 把传感器系最新值经安装角变换写入机体系缓存
     void ApplyMountRotation();
+    /// CRC16-CCITT（poly 0x1021，无反射，初值 0；手册 §3.4 例程）
     static uint16_t Crc16(const uint8_t *src, uint32_t length, uint16_t crc = 0);
 
     // 帧常量（手册 §3.1 / §3.3.1；本项目只用 HI91，HI92 不实现）

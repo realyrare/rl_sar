@@ -29,6 +29,7 @@ constexpr double kPi = 3.14159265358979323846;
 constexpr double kDegToRad = kPi / 180.0;
 constexpr double kG = 9.80665; // 手册：1G ≈ 9.8 m/s^2，取标准值
 
+/// @brief 单调时钟毫秒（帧时间戳基准，不受系统对时影响）
 int64_t NowMs()
 {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -36,6 +37,7 @@ int64_t NowMs()
         .count();
 }
 
+/// @brief 波特率数值 → termios 速率宏；256000 在 Linux 无对应宏，回落 460800
 speed_t BaudToTermios(int baud)
 {
     switch (baud)
@@ -82,6 +84,7 @@ uint16_t AncnW1HipnucImu::Crc16(const uint8_t *src, uint32_t length, uint16_t cr
 
 AncnW1HipnucImu::~AncnW1HipnucImu() { Close(); }
 
+/// @brief 打开串口（8N1 原始模式、非阻塞）并启动接收线程；重复调用幂等
 bool AncnW1HipnucImu::Open(const Config &cfg)
 {
     if (running_)
@@ -133,6 +136,7 @@ bool AncnW1HipnucImu::Open(const Config &cfg)
     return true;
 }
 
+/// @brief 停线程、关串口，并输出帧数/坏帧统计（重复调用幂等）
 void AncnW1HipnucImu::Close()
 {
     if (!running_)
@@ -157,6 +161,7 @@ void AncnW1HipnucImu::Close()
 // 接收线程：字节流 → 帧同步 → CRC 校验 → 数据包解析
 // ============================================================================
 
+/// @brief 接收线程主循环（见 hpp 类注释的线程模型；2ms 轮询节奏）
 void AncnW1HipnucImu::ReadLoop()
 {
     std::vector<uint8_t> buf;
@@ -201,6 +206,7 @@ void AncnW1HipnucImu::ReadLoop()
     }
 }
 
+/// @brief 帧同步 + CRC 校验 + 分发；伪帧头只跳 1 字节，坏帧累计计数
 size_t AncnW1HipnucImu::TryParseFrame(const std::vector<uint8_t> &buf, size_t begin, size_t end)
 {
     const size_t avail = end - begin;
@@ -251,6 +257,7 @@ size_t AncnW1HipnucImu::TryParseFrame(const std::vector<uint8_t> &buf, size_t be
     return head - begin + 6 + payload_len;
 }
 
+/// @brief 遍历数据域子包，只认 HI91 tag；有有效包则刷新缓存与帧计数
 void AncnW1HipnucImu::ProcessPayload(const uint8_t *payload, uint16_t len)
 {
     // 数据域由若干子包组成：tag(1B) + 定长数据（手册 §3.3）。
@@ -287,6 +294,7 @@ void AncnW1HipnucImu::ProcessPayload(const uint8_t *payload, uint16_t len)
 // HI91 浮点帧（76B，手册 §3.3.1）—— 本项目唯一使用的帧
 // ============================================================================
 
+/// @brief HI91 帧字段抽取与单位换算（G→m/s²、deg/s→rad/s、quat WXYZ 直取）
 void AncnW1HipnucImu::ParseHi91(const uint8_t *p)
 {
     // 偏移：0 tag | 1 pps(2) | 3 temp(1) | 4 pressure(4) | 8 time(4) |
@@ -309,6 +317,7 @@ void AncnW1HipnucImu::ParseHi91(const uint8_t *p)
 // 安装角补偿：传感器系 → 机体系（R = Rz(yaw)·Ry(pitch)·Rx(roll)）
 // ============================================================================
 
+/// @brief 安装角补偿：矢量做 Rz·Ry·Rx 旋转，四元数做 q_mount⊗q_sensor 合成
 void AncnW1HipnucImu::ApplyMountRotation()
 {
     // ---- 矢量部分：R = Rz(yaw)·Ry(pitch)·Rx(roll)（行主序，全角三角函数）----
@@ -356,6 +365,7 @@ void AncnW1HipnucImu::ApplyMountRotation()
 // 对外取数
 // ============================================================================
 
+/// @brief 取最新机体系数据（加锁拷贝）；从未收到帧时返回 false
 bool AncnW1HipnucImu::GetData(float quat_wxyz[4], float gyro_radps[3], float accel_mps2[3])
 {
     std::lock_guard<std::mutex> lock(mtx_);
@@ -365,6 +375,7 @@ bool AncnW1HipnucImu::GetData(float quat_wxyz[4], float gyro_radps[3], float acc
     return last_frame_ms_.load() >= 0;
 }
 
+/// @brief 距最后一帧毫秒数；-1 = 从未收帧（GetState 超时告警依据）
 long AncnW1HipnucImu::MsSinceLastFrame() const
 {
     const int64_t last = last_frame_ms_.load();

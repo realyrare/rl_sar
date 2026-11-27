@@ -75,6 +75,7 @@ std::string FileStamp()
     return std::string(buf);
 }
 
+/// @brief 追加浮点列：NaN/Inf 写成 nan/inf 字符串，保证 CSV 行合法
 void AppendFloat(std::string &line, float v)
 {
     if (!std::isfinite(v))
@@ -87,6 +88,7 @@ void AppendFloat(std::string &line, float v)
     line += buf;
 }
 
+/// @brief 追加整数列（逗号分隔，行尾不带逗号由 WriteRow 收口）
 void AppendInt(std::string &line, long long v)
 {
     char buf[24];
