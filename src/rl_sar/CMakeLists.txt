@@ -313,8 +313,8 @@ if($ENV{ROS_DISTRO} MATCHES "foxy|humble")
     endif()
 endif()
 
-# unitree_sdk2
-if(SYSTEM_TYPE STREQUAL "Linux")
+# unitree_sdk2（仅 go2/g1 链接；其他产品不引入，避免构建目录出现宇树目录）
+if(SYSTEM_TYPE STREQUAL "Linux" AND (_BUILD_go2 OR _BUILD_g1))
 set(BUILD_EXAMPLES OFF CACHE BOOL "Disable examples build for unitree_sdk2" FORCE)
 add_subdirectory(library/thirdparty/robot_sdk/unitree/unitree_sdk2)
 endif()
