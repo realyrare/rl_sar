@@ -71,11 +71,27 @@ def main():
 
     period_s = 1.0 / args.rate
     msgid = 0
+    enabled = False   # 模拟电机使能状态：随主控广播指令变化，反映到状态码 bit0
     t0 = time.monotonic()
     try:
         while True:
             now = time.monotonic() - t0
             msgid = (msgid + 1) & 0xFFFF
+
+            # 监听主控广播指令（手册 §3.2.1：主站 CANID=0x00，64B 帧，每槽位
+            # 第 10 字节填指令码：使能 0xFC / 失能 0xFD / 设零 0xEF，其余 0xFF）。
+            # 电机 FSM 靠反馈状态码 bit0 确认使能成功（单向广播无从站应答帧），
+            # 所以注入器收到使能帧后要把后续反馈的 bit0 置 1——这才是真实电机行为。
+            msg = bus.recv(timeout=0)
+            if msg is not None and msg.arbitration_id == 0 and msg.is_fd \
+                    and len(msg.data) >= 12 and all(b == 0xFF for b in msg.data[2:11]):
+                if msg.data[11] == 0xFC and not enabled:
+                    enabled = True
+                    print(f"[legs {args.interface}] 收到使能广播(0xFC) → 状态码 bit0=1", flush=True)
+                elif msg.data[11] == 0xFD and enabled:
+                    enabled = False
+                    print(f"[legs {args.interface}] 收到失能广播(0xFD) → 状态码 bit0=0", flush=True)
+
             for motor_id in range(1, 7):
                 if args.scenario == "zero":
                     q, dq, tau, status = 0.0, 0.0, 0.0, 0x00
@@ -93,6 +109,8 @@ def main():
                         math.cos(2 * math.pi * now / args.period + 0.5 * motor_id)
                     tau = 5.0 * math.sin(2 * math.pi * now / args.period)
                     status = 0x00
+                if enabled:
+                    status |= 0x01   # bit0=已使能（主控 MotorFsm::Tick 以此确认 Enabling→Enabled）
                 frame = build_feedback(msgid, q, dq, tau, 40, status, 60)
                 bus.send(can.Message(arbitration_id=motor_id, data=frame,
                                      is_fd=True, is_extended_id=False))

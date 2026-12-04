@@ -1,12 +1,15 @@
 # ============================================================================
 # 静态联调 Mock 配置 —— 由 policy/ancnW1/base.yaml 复制修改，仅改通信段：
-#   joint_can_ifs: [vcan0, vcan1]   wheel_can_if: vcan2   imu_port: /tmp/imu_slave
+#   joint_can_ifs: [vcan0, vcan1]   wheel_can_if: vcan2   imu_port: /tmp/imu_slave_u
 # 其余参数（电机映射、阈值、增益）与真机完全一致，保证被测逻辑不走样。
 # 对应测试方案：docs/静态联调Mock测试方案_V1.0.md
 # ============================================================================
 ancnW1:
   dt: 0.005              # 控制周期（秒），0.005 = 200Hz 控制环
   decimation: 4          # 推理 50Hz，每推理一次执行 4 个控制周期
+  # SR-03 目标量斜坡限幅（与真机 base.yaml 保持一致，保证被测逻辑不走样）
+  leg_q_ramp_rate: 10.0      # 腿关节目标角速率上限 rad/s（= 0.05 rad/周期）
+  wheel_dq_ramp_accel: 20.0  # 轮毂目标速度加速度上限 rad/s²（= 0.1 (rad/s)/周期）
   # 轮子是速度驱动：kp 必须为 0 —— 位置刚度会与速度指令打架
   fixed_kp: [80.0, 80.0, 80.0,
              80.0, 80.0, 80.0,

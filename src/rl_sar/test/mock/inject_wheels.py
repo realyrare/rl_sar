@@ -79,10 +79,25 @@ def main():
           f"4 轮毂 ID=1~4；Ctrl+C 停止")
 
     period_s = 1.0 / args.rate
+    enabled = False   # 模拟轮毂使能状态：随主控广播帧变化，反映到状态字 bit0
     t0 = time.monotonic()
     try:
         while True:
             now = time.monotonic() - t0
+
+            # 监听主控使能/失能广播（协议 §4.1.1：CAN ID 0x00，DLC=8，
+            # Byte0=0x01 使能 / 0x00 失能，全轮统一动作）。
+            # 状态字 bit0 置 1 表示已使能——意优状态字使能位定义待 Q6-2 上电
+            # 实测确认，暂按与腿协议同口径（bit0=使能），确认后两边同步改。
+            msg = bus.recv(timeout=0)
+            if msg is not None and msg.arbitration_id == 0 and len(msg.data) >= 1:
+                if msg.data[0] == 0x01 and not enabled:
+                    enabled = True
+                    print(f"[wheels {args.interface}] 收到使能广播 → 状态字 bit0=1", flush=True)
+                elif msg.data[0] == 0x00 and enabled:
+                    enabled = False
+                    print(f"[wheels {args.interface}] 收到失能广播 → 状态字 bit0=0", flush=True)
+
             for dev_id in range(1, 5):
                 if args.scenario == "normal":
                     pos = 0.0
@@ -94,6 +109,8 @@ def main():
                     tor, status = 0.0, 0x0000
                 else:  # fault
                     pos, vel, tor, status = 0.0, 0.0, 0.0, args.status_word
+                if enabled:
+                    status |= 0x0001  # bit0=已使能（定义待 Q6-2 确认，暂与腿协议同口径）
                 frame = build_feedback(pos, vel, tor, 35, 40, status, 48)
                 bus.send(can.Message(arbitration_id=dev_id, data=frame,
                                      is_fd=True, is_extended_id=False))
