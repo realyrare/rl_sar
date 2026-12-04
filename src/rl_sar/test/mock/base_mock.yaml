@@ -1,0 +1,89 @@
+# ============================================================================
+# 静态联调 Mock 配置 —— 由 policy/ancnW1/base.yaml 复制修改，仅改通信段：
+#   joint_can_ifs: [vcan0, vcan1]   wheel_can_if: vcan2   imu_port: /tmp/imu_slave
+# 其余参数（电机映射、阈值、增益）与真机完全一致，保证被测逻辑不走样。
+# 对应测试方案：docs/静态联调Mock测试方案_V1.0.md
+# ============================================================================
+ancnW1:
+  dt: 0.005              # 控制周期（秒），0.005 = 200Hz 控制环
+  decimation: 4          # 推理 50Hz，每推理一次执行 4 个控制周期
+  # 轮子是速度驱动：kp 必须为 0 —— 位置刚度会与速度指令打架
+  fixed_kp: [80.0, 80.0, 80.0,
+             80.0, 80.0, 80.0,
+             80.0, 80.0, 80.0,
+             80.0, 80.0, 80.0,
+             0.0, 0.0, 0.0, 0.0]
+  fixed_kd: [2.0, 2.0, 2.0,
+             2.0, 2.0, 2.0,
+             2.0, 2.0, 2.0,
+             2.0, 2.0, 2.0,
+             5.0, 5.0, 5.0, 5.0]
+  num_of_dofs: 16              # 关节总数 = 12 腿 + 4 轮
+  wheel_indices: [12, 13, 14, 15]
+  # URDF 力矩限幅：腿 113 N·m、轮 19.3 N·m（机构/训练限幅，非电机协议能力）
+  torque_limits: [113.0, 113.0, 113.0,
+                  113.0, 113.0, 113.0,
+                  113.0, 113.0, 113.0,
+                  113.0, 113.0, 113.0,
+                  19.3, 19.3, 19.3, 19.3]
+  # 全 0：URDF 零位本身就是屈膝站姿（与训练侧 init_state 一致，勿改）
+  default_dof_pos: [ 0.00,  0.00,  0.00,
+                     0.00,  0.00,  0.00,
+                     0.00,  0.00,  0.00,
+                     0.00,  0.00,  0.00,
+                     0.00,  0.00,  0.00,  0.00]
+  jitter_amp: 0.05
+  jitter_freq: 5.0
+  jitter_calf_ratio: 2.0
+  jitter_phase_spread: 0.0
+  jitter_bias: 0.0
+  jitter_transition: 0.5
+  step_period: 1.0
+  step_lift: 0.45
+  step_stance_drop: 0.10
+  step_calf_ratio: 2.0
+  step_transition: 0.8
+  step_duty: 0.40
+  step_wheel_kp: 15.0
+  step_wheel_kd: 2.0
+  step_yaw_rate: 0.6
+  step_turn_half_track: 0.22
+  step_turn_wheel_radius: 0.11
+  step_turn_wheel_omega: 0.0
+  step_trot: true
+  joint_mapping: [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 3, 7, 11, 15]
+  joint_names: ["fl_hip_joint", "fl_thigh_joint", "fl_calf_joint",
+                "fr_hip_joint", "fr_thigh_joint", "fr_calf_joint",
+                "hl_hip_joint", "hl_thigh_joint", "hl_calf_joint",
+                "hr_hip_joint", "hr_thigh_joint", "hr_calf_joint",
+                "fl_wheel_joint", "fr_wheel_joint", "hl_wheel_joint", "hr_wheel_joint"]
+  joint_controller_names: ["fl_hip_controller", "fl_thigh_controller", "fl_calf_controller",
+                           "fr_hip_controller", "fr_thigh_controller", "fr_calf_controller",
+                           "hl_hip_controller", "hl_thigh_controller", "hl_calf_controller",
+                           "hr_hip_controller", "hr_thigh_controller", "hr_calf_controller",
+                           "fl_wheel_controller", "fr_wheel_controller", "hl_wheel_controller", "hr_wheel_controller"]
+
+  # ---- Mock 通信拓扑（相对 base.yaml 的唯一改动点）----
+  joint_can_ifs: ["vcan0", "vcan1"]   # MOCK：腿关节两路总线 → 虚拟 CAN
+  # policy 腿索引 → [总线索引, 电机 ID]，12 项，顺序 = policy 0~11（与真机一致）
+  leg_motor_map: [[0, 1], [0, 2], [0, 3], [0, 4], [0, 5], [0, 6],
+                  [1, 1], [1, 2], [1, 3], [1, 4], [1, 5], [1, 6]]
+  wheel_can_if: "vcan2"               # MOCK：轮毂总线 → 虚拟 CAN
+  wheel_node_ids: [1, 2, 3, 4]        # 意优协议 Device ID（0x01~0x08）
+  # 主站打包区间（注入器按同一区间做物理量↔原始值编码，必须一致）
+  wheel_p_min: -10.0
+  wheel_p_max: 10.0
+  wheel_v_min: -60.0
+  wheel_v_max: 60.0
+  wheel_t_min: -60.0
+  wheel_t_max: 60.0
+  wheel_kp_max: 500.0
+  wheel_kd_max: 10.0
+  wheel_mode: "pv"
+
+  # ---- Mock IMU：socat 虚拟串口对的从端（主控打开端）----
+  imu_port: "/tmp/imu_slave"
+  imu_baud: 460800
+  imu_mount_rpy_deg: [0.0, 0.0, 0.0]
+
+  log_dir: "logs_mock"
