@@ -101,6 +101,29 @@ const char *MotorFsm::StateName(MotorFsmState s)
 }
 
 /**
+ * @brief 故障类型 → 可读名称
+ *
+ * @note 与 StateName 同样的穷举+兜底写法；新增枚举值时编译器会逼你补 case。
+ */
+const char *MotorFsm::FaultName(MotorFault t)
+{
+    switch (t)
+    {
+    case MotorFault::None:           return "None";
+    case MotorFault::Overvoltage:    return "Overvoltage(0x02)";
+    case MotorFault::Overcurrent:    return "Overcurrent(0x04)";
+    case MotorFault::Overtemperature:return "Overtemperature(0x08)";
+    case MotorFault::Overspeed:      return "Overspeed(0x10)";
+    case MotorFault::EncoderFault:   return "EncoderFault(0x20)";
+    case MotorFault::Undervoltage:   return "Undervoltage(0x40)";
+    case MotorFault::CommTimeout:    return "CommTimeout";
+    case MotorFault::EnableTimeout:  return "EnableTimeout";
+    case MotorFault::DisableTimeout: return "DisableTimeout";
+    }
+    return "?";
+}
+
+/**
  * @brief 请求使能全部电机
  *
  * 下发使能帧后进入 Enabling，由 Tick() 轮询各电机的状态码 bit0，
@@ -335,8 +358,12 @@ void MotorFsm::Tick()
         }
         else if (elapsed > std::chrono::milliseconds(2000))
         {
-            // 2 秒还没全部使能 → 故障
-            ANCN_ERROR("FSM") << "使能超时（2s），未全部使能 → 故障" << std::endl;
+            // 2 秒还没全部使能 → 故障。必须写入具体故障记录（哪台没使能成功），
+            // 否则 LastFault 留在默认哨兵值，上层日志会打出 "ID=0 类型=0" 误导排障。
+            const uint8_t mid = FirstMotorBitMismatch(0x01, true);
+            RecordFault(mid, MotorFault::EnableTimeout);
+            ANCN_ERROR("FSM") << "使能超时（2s），电机 " << static_cast<int>(mid)
+                      << " 未使能成功 → 故障" << std::endl;
             state_ = MotorFsmState::Fault;
         }
         break;
@@ -353,7 +380,10 @@ void MotorFsm::Tick()
         }
         else if (elapsed > std::chrono::milliseconds(2000))
         {
-            ANCN_ERROR("FSM") << "失能超时 → 故障" << std::endl;
+            const uint8_t mid = FirstMotorBitMismatch(0x01, false);
+            RecordFault(mid, MotorFault::DisableTimeout);
+            ANCN_ERROR("FSM") << "失能超时（2s），电机 " << static_cast<int>(mid)
+                      << " 未失能 → 故障" << std::endl;
             state_ = MotorFsmState::Fault;
         }
         break;
@@ -489,6 +519,36 @@ bool MotorFsm::AllMotorsHaveBit(uint8_t bit_mask, bool set) const
         }
     }
     return matched == static_cast<int>(motor_count_);
+}
+
+uint8_t MotorFsm::FirstMotorBitMismatch(uint8_t bit_mask, bool set) const
+{
+    // 与 AllMotorsHaveBit 同口径逐台检查：无新鲜反馈/解析失败按"不满足"处理，
+    // 所以第一个 continue 的电机也会被点名——这正是超时排障想要的信息。
+    for (size_t i = 0; i < motor_count_; ++i)
+    {
+        uint8_t mid = motor_ids_[i];
+        std::array<uint8_t, CanInterface::kFeedbackLen> raw{};
+        if (!can_->GetLatestFeedbackFresh(mid, &raw, kStartupFeedbackTimeout))
+        {
+            return mid;  // 无反馈 = 未满足，点名
+        }
+
+        MotorFeedback fb;
+        if (!driver_->ParseFeedback(bus_, mid, raw.data(), raw.size(), &fb))
+        {
+            return mid;  // 解析失败 = 未满足，点名
+        }
+
+        bool has_bit = (fb.status & bit_mask) != 0;
+        if (has_bit != set)
+        {
+            return mid;  // 这台没到位，点名
+        }
+    }
+    // 全部满足却仍被超时路径调用（理论上不会发生）：返回首台兜底，
+    // 保证日志永远能给出一个具体电机号而不是哨兵值 0
+    return motor_count_ > 0 ? motor_ids_[0] : 0;
 }
 
 /**

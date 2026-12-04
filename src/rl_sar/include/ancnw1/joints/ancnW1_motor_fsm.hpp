@@ -59,6 +59,8 @@ enum class MotorFault : uint8_t
     EncoderFault = 0x20,
     Undervoltage = 0x40,
     CommTimeout,  ///< 通信超时（非状态码 bit，来自应用层判断）
+    EnableTimeout,   ///< 使能握手超时（2s 内未全部 bit0=1）
+    DisableTimeout,  ///< 失能握手超时（2s 内未全部 bit0=0）
 };
 
 /// 故障记录（最近一次）
@@ -128,6 +130,9 @@ public:
     /// 当前状态字符串（用于日志）
     static const char *StateName(MotorFsmState s);
 
+    /// 故障类型名（日志可读化；避免上层把枚举值打成裸数字）
+    static const char *FaultName(MotorFault t);
+
     /**
      * @brief 请求使能（Disabled → Enabling）
      * @note 立即发送使能帧；Tick() 内根据反馈推进状态
@@ -162,6 +167,12 @@ private:
 
     /// 是否所有目标电机都处于指定 bit 状态
     bool AllMotorsHaveBit(uint8_t bit_mask, bool set) const;
+
+    /// 找到第一台不满足指定 bit 状态的电机（超时路径写入故障记录用）
+    /// @return 电机 ID；全部满足时返回最后一台（正常情况下不该被调用到）
+    /// @note 与 AllMotorsHaveBit 同口径：无新鲜反馈/解析失败按"不满足"处理，
+    ///       全部无反馈时返回列表首台——保证超时日志总能指出具体电机号
+    uint8_t FirstMotorBitMismatch(uint8_t bit_mask, bool set) const;
 
     /// 记录一次故障
     void RecordFault(uint8_t motor_id, MotorFault type);

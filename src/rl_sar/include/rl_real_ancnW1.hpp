@@ -132,6 +132,7 @@ private:
     int tilt_counter_ = 0;             ///< 倾角超限连续计数（防瞬时误触发）
     int64_t last_rl_update_ms_ = -1;   ///< 最近一次 RunModel 推理完成时刻（RL 心跳）
     int64_t safety_last_log_ms_ = 0;   ///< 安全态周期性日志的节流
+    int64_t fault_log_ms_ = 0;         ///< 电机故障告警日志的节流（Fault 态每周期都进故障分支，不节流会刷屏）
 
     // ===== 可观测性（README §14：事件日志 / 黑匣子 / 周期统计）=====
     /// 每控制周期开头调用：周期抖动统计、黑匣子采样、故障触发、5s 摘要

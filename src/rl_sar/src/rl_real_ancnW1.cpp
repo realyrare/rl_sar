@@ -930,10 +930,19 @@ void RL_Real_AncnW1::RobotControl()
     {
         if (motor_fsm_[bus] && motor_fsm_[bus]->State() == MotorFsmState::Fault)
         {
-            MotorFaultRecord rec = motor_fsm_[bus]->LastFault();
-            ANCN_WARN("ROBOT") << "电机故障: 总线 " << bus
-                      << "，电机 ID=" << static_cast<int>(rec.motor_id) << "，类型="
-                      << static_cast<int>(rec.type) << " — 调 ClearFault() 后可重试" << std::endl;
+            // 节流日志：Fault 态下本函数每个控制周期（5ms）都会进到这里，
+            // 不节流会以 200 行/s 刷屏淹掉日志（Mock 联调实测教训）。
+            // 每 2s 提示一次，故障类型用 FaultName 可读化——避免打出裸数字/哨兵值。
+            const int64_t now_ms = SteadyMs();
+            if (now_ms - fault_log_ms_ > 2000)
+            {
+                fault_log_ms_ = now_ms;
+                const MotorFaultRecord rec = motor_fsm_[bus]->LastFault();
+                ANCN_WARN("ROBOT") << "电机故障: 总线 " << bus
+                          << "，电机 ID=" << static_cast<int>(rec.motor_id)
+                          << "，类型=" << MotorFsm::FaultName(rec.type)
+                          << " — 调 ClearFault() 后可重试" << std::endl;
+            }
             return;
         }
     }
