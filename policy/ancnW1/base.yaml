@@ -7,8 +7,8 @@
 # FSM（Passive/GetUp/GetDown）按下标写 motor_command，SetCommand() 再经
 # joint_mapping 换算到仿真器/实机顺序 —— 顺序填错会把轮子的增益悄悄喂给腿关节。
 ancnW1:
-  dt: 0.005              # 控制周期（秒），0.005 = 200Hz 控制环
-  decimation: 4          # 控制频率 / RL 推理频率之比：推理 50Hz，每推理一次执行 4 个控制周期
+  dt: 0.005              # 控制周期（秒），0.005 = 200Hz 控制环。与训练仓 robot_lab velocity_env_cfg.py 的 sim.dt=0.005 严格一致，⛔ 禁改
+  decimation: 4          # 控制频率 / RL 推理频率之比：推理 50Hz，每推理一次执行 4 个控制周期。与训练仓 decimation=4 严格一致，⛔ 禁改；改频率须先改训练重导模型
   # 轮子是速度驱动：kp 必须为 0 —— 位置刚度会与速度指令打架
   fixed_kp: [80.0, 80.0, 80.0,
              80.0, 80.0, 80.0,
