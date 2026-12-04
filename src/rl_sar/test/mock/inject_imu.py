@@ -31,10 +31,13 @@ def crc16_ccitt(data, crc=0):
 
 
 def rpy_to_quat_wxyz(roll_d, pitch_d, yaw_d):
-    """ZYX 欧拉角 → 四元数 WXYZ（与主控安装角补偿同约定）"""
+    """ZYX 欧拉角 → 四元数 WXYZ（与主控安装角补偿同约定）。
+    ⚠ 必须用半角（θ/2）：四元数定义 w=cos(θ/2)。2026-12-04 Mock 用例 9 抓出
+    原实现误用全角（pitch 70° 被编成 140°），导致倾角保护 |gz|>0.5 永不触发。"""
     r, p, y = map(math.radians, (roll_d, pitch_d, yaw_d))
-    cr, sr, cp, sp, cy, sy = (math.cos(r), math.sin(r), math.cos(p),
-                              math.sin(p), math.cos(y), math.sin(y))
+    cr, sr = math.cos(r / 2), math.sin(r / 2)
+    cp, sp = math.cos(p / 2), math.sin(p / 2)
+    cy, sy = math.cos(y / 2), math.sin(y / 2)
     return (cy * cp * cr + sy * sp * sr,
             cy * cp * sr - sy * sp * cr,
             sy * cp * sr + cy * sp * cr,
