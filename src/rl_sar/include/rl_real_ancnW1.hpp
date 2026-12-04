@@ -109,6 +109,10 @@ private:
     /// （MIT 广播为调试/降级档，见 ancnW1_wheel_driver.hpp）
     void SendWheelCommands(const RobotCommand<float> *command);
 
+    /// SR-03 目标量斜坡限幅：对指令副本的腿目标角 / 轮目标速度做每周期步长钳位
+    /// （速率 × dt；入口在 SetCommand，兜住 RL / FSM 切换 / 键盘所有路径的阶跃）
+    void ApplyTargetRamp(RobotCommand<float> *command);
+
     /// policy 顺序的腿关节索引 → (总线索引, 电机 ID)；来自 base.yaml 的 leg_motor_map
     void PolicyLegToBusMotor(int policy_idx, int *bus, uint8_t *motor_id) const;
 
@@ -172,6 +176,15 @@ private:
     /// 构造时读一次：GetState/SetCommand 都在 200Hz 热路径上，不能每 tick 解析 YAML。
     std::vector<std::vector<int>> leg_motor_map_;
     std::vector<int> wheel_node_ids_;       ///< 轮毂设备 ID 1~4（缓存，policy 12~15 对应）
+
+    // ===== SR-03 目标量斜坡限幅（评审意见 R11 口径：速率 × dt(5ms) = 每周期步长）=====
+    std::array<float, kNumLegJoints> last_leg_q_{};  ///< 上周期实际下发的腿目标角（斜坡起点）
+    std::array<float, 4> last_wheel_dq_{};           ///< 上周期实际下发的轮目标速度
+    bool ramp_initialized_ = false;                  ///< 首周期以当期指令为斜坡起点，不做钳位
+    float leg_q_ramp_rate_ = 0.f;                    ///< 腿目标角速率上限 rad/s（0=关闭）
+    float wheel_dq_ramp_accel_ = 0.f;                ///< 轮目标速度加速度上限 rad/s²（0=关闭）
+    float control_dt_s_ = 0.005f;                    ///< 缓存标称控制周期（s），热路径不查 YAML
+    std::vector<int> wheel_indices_;                 ///< 缓存 wheel_indices（policy 序 12~15）
 
     // ===== 控制循环 =====
     std::shared_ptr<LoopFunc> loop_keyboard_;

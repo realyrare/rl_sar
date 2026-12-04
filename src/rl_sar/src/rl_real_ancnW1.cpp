@@ -119,6 +119,15 @@ RL_Real_AncnW1::RL_Real_AncnW1(int argc, char **argv)
     num_dofs_ = this->params.Get<int>("num_of_dofs");
     control_dt_ms_ = static_cast<double>(this->params.Get<float>("dt")) * 1000.0;
 
+    // SR-03 斜坡限幅参数（base.yaml 可覆盖；缺省值保证配置缺失时保护仍在）
+    leg_q_ramp_rate_ = this->params.Get<float>("leg_q_ramp_rate", 10.0f);
+    wheel_dq_ramp_accel_ = this->params.Get<float>("wheel_dq_ramp_accel", 20.0f);
+    wheel_indices_ = this->params.Get<std::vector<int>>("wheel_indices");
+    control_dt_s_ = this->params.Get<float>("dt", 0.005f);
+    ANCN_INFO("ROBOT") << "SR-03 斜坡限幅: 腿目标角速率上限 " << leg_q_ramp_rate_
+                       << " rad/s（每周期 " << leg_q_ramp_rate_ * control_dt_s_
+                       << " rad）轮目标加速度上限 " << wheel_dq_ramp_accel_ << " rad/s²";
+
     // 4. 配置电机类型表（BOM 确认后填具体型号阈值）
     ConfigureMotorTypes();
 
@@ -733,10 +742,16 @@ void RL_Real_AncnW1::SetCommand(const RobotCommand<float> *command)
         }
     }
 
+    // SR-03 目标量斜坡限幅：拷贝后钳位再下发，兜住任何路径（RL 输出 / FSM 切换 /
+    // 键盘）的目标阶跃，防止状态切换瞬间 kp·q_err 一步打满产生力矩尖峰。
+    // 在副本上做，不污染上游共享的 robot_command（观测/黑匣子仍记原始值）。
+    RobotCommand<float> ramped = *command;
+    ApplyTargetRamp(&ramped);
+
     // 1. 12 个腿关节 → 2 帧（每条总线一帧 6 槽位）
     //    msgid_counter_ 递增：下发的 MSGID 会被电机原样回显（手册 §3.2.2 注3）
     std::array<std::array<uint8_t, CanInterface::kMaxFrameLen>, kJointBusCount> frames;
-    AssembleRunFrames(command, &frames, msgid_counter_++);
+    AssembleRunFrames(&ramped, &frames, msgid_counter_++);
 
     // 2. 每帧发到对应总线。主站 CANID = 0x00（手册 §3.2.1）
     for (int bus = 0; bus < kJointBusCount; ++bus)
@@ -756,7 +771,77 @@ void RL_Real_AncnW1::SetCommand(const RobotCommand<float> *command)
     }
 
     // 3. 轮毂命令（意优协议 PV 速度模式，can2）
-    SendWheelCommands(command);
+    SendWheelCommands(&ramped);
+}
+
+// ============================================================================
+// SR-03 目标量斜坡限幅（评审意见 R11 口径：速率 × dt(5ms) = 每周期最大步长）
+// ============================================================================
+
+void RL_Real_AncnW1::ApplyTargetRamp(RobotCommand<float> *command)
+{
+    // 作用点选在 SetCommand 入口（200Hz 必经咽喉）：RL 策略输出、FSM 状态切换、
+    // 键盘指令，无论来源，目标阶跃都在此被摊平成多周期斜坡。
+    //
+    // 阻尼态无副作用：AssembleRunFrames 会强制 Kp/Kd=0，q 分量无刚度意义；
+    // 且阻尼覆写 q=实测角后，本函数让"斜坡起点"以限速自然逼近实测角，
+    // 退出阻尼恢复运行时不会从旧目标大幅跳变。
+    auto &cmd = command->motor_command;
+    const float leg_max_step = leg_q_ramp_rate_ * control_dt_s_;       // rad/周期
+    const float wheel_max_step = wheel_dq_ramp_accel_ * control_dt_s_; // (rad/s)/周期
+
+    // 12 个腿关节：目标角每周期最多变化 leg_max_step
+    if (leg_q_ramp_rate_ > 0.f)
+    {
+        for (int i = 0; i < kNumLegJoints; ++i)
+        {
+            if (!ramp_initialized_)
+            {
+                last_leg_q_[i] = cmd.q[i];
+                continue;
+            }
+            const float delta = cmd.q[i] - last_leg_q_[i];
+            if (delta > leg_max_step)
+            {
+                cmd.q[i] = last_leg_q_[i] + leg_max_step;
+            }
+            else if (delta < -leg_max_step)
+            {
+                cmd.q[i] = last_leg_q_[i] - leg_max_step;
+            }
+            last_leg_q_[i] = cmd.q[i];
+        }
+    }
+
+    // 4 个轮毂：目标速度每周期最多变化 wheel_max_step（加速度限幅）
+    if (wheel_dq_ramp_accel_ > 0.f && wheel_indices_.size() == 4)
+    {
+        for (int j = 0; j < 4; ++j)
+        {
+            const int i = wheel_indices_[j];
+            if (i < 0 || i >= static_cast<int>(cmd.dq.size()))
+            {
+                continue;
+            }
+            if (!ramp_initialized_)
+            {
+                last_wheel_dq_[j] = cmd.dq[i];
+                continue;
+            }
+            const float delta = cmd.dq[i] - last_wheel_dq_[j];
+            if (delta > wheel_max_step)
+            {
+                cmd.dq[i] = last_wheel_dq_[j] + wheel_max_step;
+            }
+            else if (delta < -wheel_max_step)
+            {
+                cmd.dq[i] = last_wheel_dq_[j] - wheel_max_step;
+            }
+            last_wheel_dq_[j] = cmd.dq[i];
+        }
+    }
+
+    ramp_initialized_ = true;
 }
 
 // ============================================================================
