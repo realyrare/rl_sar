@@ -223,6 +223,23 @@ public:
     void ComputeOutput(const std::vector<float> &actions, std::vector<float> &output_dof_pos, std::vector<float> &output_dof_vel, std::vector<float> &output_dof_tau);
 
     // yaml params
+    /**
+     * @brief 把"代码里写的配置路径"换成"实际要读文件的路径"
+     *
+     * 例子：代码写的是 "ancnW1/robot_lab"（base.yaml / config.yaml 也一样），
+     *       policy/ancnW1/ACTIVE 里写着 "acr8w_full_noscan57_20261221_v1"，
+     *       那么本函数返回 "ancnW1/versions/acr8w_full_noscan57_20261221_v1/robot_lab"。
+     *       最终读的就是 policy/ancnW1/versions/acr8w.../robot_lab/config.yaml。
+     *
+     * 分两种情况：
+     *   1) policy/<机器人>/ACTIVE 文件存在且非空 → 按里面的版本名去 versions/ 下找
+     *   2) ACTIVE 不存在（其他厂商没用版本库）   → 路径原样返回，读老位置 policy/<机器人>/...
+     *
+     * 注意：YAML 文件内部的顶层键不跟着变，仍写 "ancnW1/robot_lab"（原样），
+     *       因为 ReadYaml 用代码里的路径取顶层键、用本函数返回的路径找文件。
+     */
+    std::string ResolvePolicyPath(const std::string& logic_path) const;
+
     void ReadYaml(const std::string& file_path, const std::string& file_name);
 
     // csv logger

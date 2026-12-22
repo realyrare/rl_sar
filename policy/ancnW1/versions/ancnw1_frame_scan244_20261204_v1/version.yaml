@@ -1,0 +1,25 @@
+# version.yaml — 旧狗骨架版本（回溯基线，保留不改）
+id: ancnw1_frame_scan244_20261204_v1
+robot: ancnW1
+form: frame                            # 骨架：只有四足轮腿，无上装
+obs: scan244                           # 244 维观测，含 height_scan 187 维
+
+source:
+  run: legacy_ancnW1_before_20261221
+  checkpoint: unknown
+  export: policy/ancnW1（原始部署目录，2026-12-21 归档为版本）
+
+model_sha256:
+  policy.onnx: unknown                  # 归档时未记录哈希
+
+decisions:
+  note: "本版本所有 FSM 形态参数沿用 fsm_ancnW1.hpp 原硬编码值，base.yaml 无 fsm_shape 键"
+
+verification:
+  build: pass
+  mock: pass                            # 静态联调已通过（详见 Mock 执行报告）
+  sim2sim: unknown
+  real: unknown
+
+parent: null
+notes: "回溯基线。FSM 配置化后本版本仍可运行（所有新键有默认值兜底，向后兼容）。"

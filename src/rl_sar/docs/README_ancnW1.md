@@ -2,6 +2,26 @@
 
 基于**智身新创关节模组使用手册（CANFD 版）V1.2** 实现的 ancnW1 真机驱动。
 
+> 🔴 **版本适配说明（2026-12-22）— 读下面正文前先看这里**
+>
+> 本文档大部分内容写于**旧狗骨架版本**（frame，244 维观测）。当前激活版本已切换为
+> **ACR8W 带完整上装**（`acr8w_full_noscan57_20261221_v1`），以下旧描述**已过时、勿按此操作**：
+>
+> | 本文旧描述 | 当前实际（以版本库为准） |
+> |---|---|
+> | 244 维观测 / height_scan 恒 0 | **57 维 blind，无 height_scan** |
+> | `default_dof_pos` 全 0 | **带装站姿** `[0,0.524,1.502, ...]` |
+> | `torque_limits=113 N·m` | **110 N·m** |
+> | `rl_kp=40/40/40`、`rl_kd=1/1/1` | **160/180/60、20/20/6**（⚠️ 2 倍等效刚度待确认，见下） |
+> | `fixed_kd=2.0`（阻尼缓降 10N·m） | **20/20/6**（同样 dq → 100N·m，需实测） |
+> | 机构质量 150kg / 骨架 | **124.332 kg 带装上装**（URDF 实测） |
+> | 配置路径 `policy/ancnW1/base.yaml` | **`policy/ancnW1/versions/<版本名>/`，版本名由 `policy/ancnW1/ACTIVE` 指定** |
+>
+> **配置权威来源**：`policy/ancnW1/versions/acr8w_full_noscan57_20261221_v1/`
+> 下的 `base.yaml`、`robot_lab/config.yaml`、`version.yaml`（含完整注释与三个上板前必须确认的风险项）。
+>
+> **协议层内容**（CAN 帧格式、字节序、电机映射、IMU、轮毂 PV 模式）与新版本无关，正文仍然有效。
+
 > 📘 **协议速查手册**：关节电机 / 轮毂电机 / IMU 三套协议的 BOM 型号、帧长、
 > 每个字节的含义已统一收档于 **`ancnW1_protocol_reference.md`**（与代码逐字节核对），
 > 排障先看它；意优协议厂商原文见 `yiyou_wheel_protocol.md`。

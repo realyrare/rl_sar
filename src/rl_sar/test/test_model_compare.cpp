@@ -8,8 +8,9 @@
  * 用法:
  *   ./bin/test_model_compare <policy.pt> <policy.onnx> <input_size> [iterations]
  * 例:
- *   ./bin/test_model_compare policy/ancnW1/robot_lab/policy.pt \
- *                             policy/ancnW1/robot_lab/policy.onnx 244 50
+ *   ./bin/test_model_compare policy/ancnW1/versions/acr8w_full_noscan57_20261221_v1/robot_lab/policy.pt \
+ *                             policy/ancnW1/versions/acr8w_full_noscan57_20261221_v1/robot_lab/policy.onnx 57 50
+ * （输入维度按当前版本 config.yaml 的 num_observations：新带装 57，旧骨架 244）
  */
 
 #include <iostream>
@@ -45,7 +46,7 @@ std::vector<float> make_input(int size, int seed)
             v[i] = u(gen) * 2.0f;
         else if (i < 57)        // last actions
             v[i] = u(gen) * 0.8f;
-        else                    // height_scan
+        else                    // 244 维版本才有 height_scan；57 维 blind 策略不会走到这里
             v[i] = -0.4f + 0.1f * u(gen);
     }
     return v;

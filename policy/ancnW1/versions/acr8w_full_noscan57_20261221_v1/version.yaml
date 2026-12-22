@@ -1,0 +1,65 @@
+# version.yaml — 版本说明：本目录是自包含的策略版本，主控代码不读这个文件
+# 作用：回答"这版是哪次训练来的、改了什么、验证到哪一步、从哪版派生"
+
+id: acr8w_full_noscan57_20261221_v1   # 版本唯一标识，与目录名一致
+robot: ancnW1                          # 代码入口名（FSM 工厂注册名，不可改）
+form: full                             # 机构形态：frame=骨架 / chassis=底盘 / full=完整上装
+obs: noscan57                          # 观测：noscan57=57维无扫描 / scan244=244维带扫描
+
+source:                                # 来源溯源（永远不变的事实）
+  run: logs/rsl_rl/ancn_acr8w_rough/2026-12-15_17-54-29_acr8w_mass124_extend
+  checkpoint: model_57800.pt           # rsl_rl 训练 checkpoint（非部署模型）
+  export: policy_export_20261221       # 对应 policy/train_exports/ 下的原始目录
+  urdf: ACR8W_description/urdf/ACR8W.urdf  # 机构 URDF，实测总质量 124.332 kg
+
+model_sha256:                          # 模型哈希，与原始 SHA256SUMS.txt 对齐
+  policy.onnx: f29d4f3abde2022c5661b15fb97e3d02294a15d9d6975e562d80c43dd02b9db1  # 部署用（实际加载）
+  policy.pt: fc3f29d39d00e48bbca0c914930749f34e8c71e2ba6fe5f094a7affb9c3de10f  # TorchScript 备用
+
+decisions:                             # 适配决策 + 理由（每个非常规选择都记录）
+  model_name: "policy.pt→policy.onnx；当前构建是 ONNX Runtime，.pt 仅归档"
+  commands_scale: "[1.5,1,1] 保留；键盘满轴 ly=1.0→vx=1.5 m/s，与训练命令范围一致"
+  wheel_tau_damping: "false（训练产物漏配，已补）；不补会导致轮速只有指令一半"
+  joint_mapping: "改为与 base.yaml 一致的旧重排表；训练导出是恒等表，但 ancnW1 走 leg_motor_map，统一避免歧义"
+  torque_limits: "113→110；按 ACR8W 训练侧 ankle/leg effort_limit=110"
+  default_dof_pos: "全0→带装站姿；抄自训练 env.yaml init_state.joint_pos"
+  fsm_shape: "passive_pos/pre_getup_pos 暂用站姿占位；half_track 0.22→0.115（URDF 实测）"
+  hardware_layer: "CAN/IMU/轮毂阈值/斜坡限幅沿用旧 ancnW1 版本"
+
+shape_source:                          # 形态参数来源说明（区分自动提取与人工指定）
+  default_dof_pos: "env.yaml init_state.joint_pos（自动）"
+  half_track: "URDF 轮心 y=±0.115（自动）"
+  wheel_radius: "URDF collision cylinder radius=0.11（自动）"
+  front_leg_sign: "URDF thigh axis 推导，暂沿用旧值 -1.0（待真机确认）"
+  turn_dir: "URDF wheel axis 推导，暂沿用旧值（待真机确认）"
+  passive_pos: "训练产物无此概念；暂用站姿占位（待仿真确认）"
+  pre_getup_pos: "训练产物无此概念；暂用站姿占位（待仿真确认）"
+
+verification:                          # 验证进度（随测试推进更新）
+  build: pass                          # 编译通过
+  config_load: pending                 # 配置加载自检
+  mock: pending                        # 静态联调
+  sim2sim: pending                     # MuJoCo 回放
+  real: pending                        # 真机
+
+parent: ancnw1_frame_scan244_20261204_v1  # 从哪个版本派生，便于追溯
+notes: |                               # 自由备注（重要待办写这里）
+  带装机身总质量 124.332 kg（URDF 实测），训练 run 名 mass124 与此一致。
+
+  【上板前必须确认 — 1】2 倍刚度问题：
+    旧版本 rl_kp=40 是训练侧 IsaaC stiffness=80 的一半（SetCommand 透传 kp 再算一次，
+    等效 2×40=80）。新 config 注释称 "training stiffness hip160/thigh180/calf60"，
+    若这是训练侧原值，则部署值应填一半（80/90/30），否则实机等效 320/360/120 翻倍失稳。
+    训练侧 ancn.py 不在本机，无法核实——请用训练机源码确认后再上电。
+    相关代码注释：rl_real_ancnW1.cpp:1404-1414、README_ancnW1.md:154。
+
+  【上板前必须确认 — 2】阻尼缓降放大 10 倍：
+    fixed_kd 从 2.0 改为 20/20/6，CheckSafety 阻尼缓降 tau=-fixed_kd*dq，
+    同样 dq=5rad/s 时力矩从 10N·m 变 100N·m，接近 torque_limits=110。
+    124kg 确实需要更大阻尼，但需实测确认缓降不冲击关节。
+
+  【上板前必须确认 — 3】倾角保护阈值 60°/200ms 硬编码，带装质心更高，
+    安全评审曾建议 30~35°；建议配置化并复核（当前代码 rl_real_ancnW1.cpp:1275-1285）。
+
+  【仿真中确认】Passive 稳定半蹲姿态，替换 passive_pos / pre_getup_pos 的站姿占位值。
+  确认前禁止真机 Passive 态长时间运行——站姿重心高，124kg 机身靠 kp 撑住有风险。

@@ -27,9 +27,9 @@ namespace ancnW1_fsm
 // Only used for the on-screen printout, the gait itself is pure kinematics.
 static constexpr float LIFT_M_PER_RAD = 0.203f;
 
-// Wheel geometry taken from the URDF / standing FK: wheel radius 0.11 m, half track
-// (|y| of the wheel centre) 0.22 m. Skid-steering the body with a yaw rate w
-// therefore needs a differential wheel speed of w * HALF_TRACK / WHEEL_RADIUS = 2w.
+// 轮几何兜底常量：仅当 base.yaml 未配置 wheel_radius / half_track 时使用。
+// 注意：0.22 是旧狗骨架的值；带装 ACR8W 的 URDF 实测轮心 y=±0.115，
+// 必须在 base.yaml 里显式配置 half_track: 0.115，否则原地转向转速会翻倍。
 static constexpr float WHEEL_RADIUS = 0.11f;
 static constexpr float HALF_TRACK = 0.22f;
 
@@ -92,6 +92,9 @@ inline void BuildStepTargets(RL &rl,
     target = rl.params.Get<std::vector<float>>("default_dof_pos");
     const int thigh_idx[4] = {1, 4, 7, 10};   // fl, fr, hl, hr (policy order)
     const int calf_idx[4] = {2, 5, 8, 11};
+    // 前腿摆动方向符号：默认 -1（旧狗骨架），后腿恒取反。换机构若关节轴方向相反，
+    // 在 base.yaml 配 front_leg_sign: 1.0 翻转。
+    const float front_sign = rl.params.Get<float>("front_leg_sign", -1.0f);
     swing_leg = -1;
     swing_peak = 0.0f;
     for (int leg = 0; leg < 4; ++leg)
@@ -100,7 +103,7 @@ inline void BuildStepTargets(RL &rl,
         // sw = 1 -> leg in the air (lifted), sw = 0 -> leg planted and slightly
         // extended, which raises the body and adds clearance for the other pair
         float s = lift * sw - stance_drop * (1.0f - sw);
-        float sign = (leg < 2) ? -1.0f : 1.0f;   // front legs fold the other way
+        float sign = (leg < 2) ? front_sign : -front_sign;   // 前腿按配置，后腿取反
         target[thigh_idx[leg]] += sign * s;
         target[calf_idx[leg]] -= sign * calf_ratio * s;
         if (s > swing_peak)
@@ -173,31 +176,40 @@ public:
     //
     // 所以本状态改为：目标 = keyframe[0] 的 crouch 关节角（与 mjcf 逐位一致，
     // 出生时就在这个姿态上，不会有冲击），腿 kp=40 顶住重力、轮子 kp=15 驻车。
-    // 静态所需力矩远小于腿限 113 N·m，仍是外力可推动的松软手感。
+    // 静态所需力矩远小于当前版本的 torque_limits（旧骨架 113 / 带装 110 N·m），
+    // 仍是外力可推动的松软手感。
     void Run() override
     {
-        // crouch 出生姿态，POLICY 顺序（12 腿 + 4 轮），与 ancnW1.xml keyframe[0]
-        // 的 qpos 一致：前腿 thigh=-0.785/calf=+1.222，后腿取反，轮子 0
-        static const std::vector<float> crouch_pos = {
+        // Passive 目标姿态（POLICY 顺序 12 腿 + 4 轮）。
+        // 原狗骨架 crouch 姿态硬编码于此；现改为从 base.yaml 的 passive_pos 读取，
+        // 默认值即原狗骨架值（向后兼容：旧版本 YAML 无该键时行为不变）。
+        // 带装 ACR8W 首次上板暂用站姿占位：passive_pos = default_dof_pos，
+        // 待仿真确认稳定半蹲姿态后再改配置（见版本 version.yaml notes）。
+        static const std::vector<float> crouch_pos_default = {
              0.00, -0.785,  1.222,
              0.00, -0.785,  1.222,
              0.00,  0.785, -1.222,
              0.00,  0.785, -1.222,
              0.00,  0.00,  0.00,  0.00
         };
+        const std::vector<float> passive_pos = rl.params.Get<std::vector<float>>("passive_pos", crouch_pos_default);
+        const float passive_kp = rl.params.Get<float>("passive_kp", 40.0f);
+        const float passive_kd = rl.params.Get<float>("passive_kd", 4.0f);
+        const float passive_wheel_kp = rl.params.Get<float>("passive_wheel_kp", 15.0f);
+        const float passive_wheel_kd = rl.params.Get<float>("passive_wheel_kd", 2.0f);
         for (int i = 0; i < rl.params.Get<int>("num_of_dofs"); ++i)
         {
-            fsm_command->motor_command.q[i] = crouch_pos[i];
+            fsm_command->motor_command.q[i] = passive_pos[i];
             fsm_command->motor_command.dq[i] = 0;
-            fsm_command->motor_command.kp[i] = 40;
-            fsm_command->motor_command.kd[i] = 4;
+            fsm_command->motor_command.kp[i] = passive_kp;
+            fsm_command->motor_command.kd[i] = passive_kd;
             fsm_command->motor_command.tau[i] = 0;
         }
         // 轮子驻车：kp 位置环锁住轮角，机身不会在 Passive 里慢慢滑走
         for (int w : rl.params.Get<std::vector<int>>("wheel_indices"))
         {
-            fsm_command->motor_command.kp[w] = 15.0f;
-            fsm_command->motor_command.kd[w] = 2.0f;
+            fsm_command->motor_command.kp[w] = passive_wheel_kp;
+            fsm_command->motor_command.kd[w] = passive_wheel_kd;
         }
     }
 
@@ -220,11 +232,9 @@ public:
 
     float percent_pre_getup = 0.0f;
     float percent_getup = 0.0f;
-    // crouch pose before standing up, POLICY order:
-    // 12 leg joints (fl_hip, fl_thigh, fl_calf, fr_..., hl_..., hr_...) + 4 wheels
-    // 训练侧 assets/ancn.py 的 init_state.joint_pos 全 0 —— URDF 零位本身就是屈膝
-    // 站姿，所以 GetUp 的目标只有 default_dof_pos（全 0），不再需要"先深蹲再起立"
-    // 的中间姿态（那是旧站姿体系 0.6/-1.0 时代的产物，符号体系是 m20 的，对 ancnW1 反向）。
+    // GetUp 中间姿态（POLICY 顺序 12 腿 + 4 轮），从 base.yaml 的 pre_getup_pos 读取。
+    // 默认全 0 = 原狗骨架值（URDF 零位即屈膝站姿，无需深蹲中间态）。
+    // 带装 ACR8W 暂用站姿占位（同 passive_pos），待仿真确认后再改配置。
     std::vector<float> pre_running_pos = {
         0.00, 0.00, 0.00, 0.00, 0.00, 0.00,
         0.00, 0.00, 0.00, 0.00, 0.00, 0.00,
@@ -250,14 +260,20 @@ public:
 
     void Run() override
     {
+        // 插值时长从 base.yaml 读取，默认值 = 原硬编码（向后兼容）
+        const float getup_pre_s = rl.params.Get<float>("getup_pre_s", 1.0f);
+        const float getup_main_s = rl.params.Get<float>("getup_main_s", 2.0f);
+        const float getup_direct_s = rl.params.Get<float>("getup_direct_s", 1.0f);
+        // 中间姿态优先从 YAML 读，未配置时用成员默认值（原狗骨架全 0）
+        const std::vector<float> mid_pos = rl.params.Get<std::vector<float>>("pre_getup_pos", pre_running_pos);
         if (stand_from_passive)
         {
-            if (Interpolate(percent_pre_getup, rl.now_state.motor_state.q, pre_running_pos, 1.0f, "Pre Getting up", true)) return;
-            if (Interpolate(percent_getup, pre_running_pos, rl.params.Get<std::vector<float>>("default_dof_pos"), 2.0f, "Getting up", true)) return;
+            if (Interpolate(percent_pre_getup, rl.now_state.motor_state.q, mid_pos, getup_pre_s, "Pre Getting up", true)) return;
+            if (Interpolate(percent_getup, mid_pos, rl.params.Get<std::vector<float>>("default_dof_pos"), getup_main_s, "Getting up", true)) return;
         }
         else
         {
-            if (Interpolate(percent_getup, rl.now_state.motor_state.q, rl.params.Get<std::vector<float>>("default_dof_pos"), 1.0f, "Getting up", true)) return;
+            if (Interpolate(percent_getup, rl.now_state.motor_state.q, rl.params.Get<std::vector<float>>("default_dof_pos"), getup_direct_s, "Getting up", true)) return;
         }
     }
 
@@ -344,11 +360,12 @@ public:
         auto target = rl.params.Get<std::vector<float>>("default_dof_pos");
         const int thigh_idx[4] = {1, 4, 7, 10};   // fl, fr, hl, hr (policy order)
         const int calf_idx[4] = {2, 5, 8, 11};
+        const float front_sign = rl.params.Get<float>("front_leg_sign", -1.0f);
         for (int leg = 0; leg < 4; ++leg)
         {
             float phase = omega * jitter_time + 2.0f * 3.14159265f * spread * static_cast<float>(leg);
             float s = amp * (bias + (1.0f - bias) * std::sin(phase));
-            float sign = (leg < 2) ? -1.0f : 1.0f;
+            float sign = (leg < 2) ? front_sign : -front_sign;
             target[thigh_idx[leg]] += sign * s;
             target[calf_idx[leg]] -= sign * calf_ratio * s;
         }
@@ -563,8 +580,12 @@ public:
         gait_time += dt;
 
         const float yaw_rate = rl.params.Get<float>("step_yaw_rate", 0.6f);          // rad/s, + = CCW
-        const float half_track = rl.params.Get<float>("step_turn_half_track", HALF_TRACK);
-        const float radius = rl.params.Get<float>("step_turn_wheel_radius", WHEEL_RADIUS);
+        // 几何参数：优先读 base.yaml 的 half_track / wheel_radius（带装 ACR8W: 0.115 / 0.11），
+        // 未配置时用旧狗骨架兜底常量（0.22 / 0.11）。旧 step_turn_* 键保留兼容。
+        const float half_track = rl.params.Get<float>("half_track",
+                                  rl.params.Get<float>("step_turn_half_track", HALF_TRACK));
+        const float radius = rl.params.Get<float>("wheel_radius",
+                              rl.params.Get<float>("step_turn_wheel_radius", WHEEL_RADIUS));
         float wheel_omega = rl.params.Get<float>("step_turn_wheel_omega", 0.0f);     // >0 overrides the geometry
         if (wheel_omega == 0.0f)
         {
@@ -573,8 +594,10 @@ public:
         wheel_spin += wheel_omega * dt;
 
         // a positive wheel angle drives the wheel backwards, so left + / right -
-        // means left back, right forward = counter-clockwise (yaw +)
-        const float dir[4] = {+1.0f, -1.0f, +1.0f, -1.0f};   // fl, fr, hl, hr
+        // means left back, right forward = counter-clockwise (yaw +).
+        // 转向方向从 base.yaml 的 turn_dir 读取（fl,fr,hl,hr），默认旧骨架值。
+        const std::vector<float> dir_cfg = rl.params.Get<std::vector<float>>("turn_dir", {1.0f, -1.0f, 1.0f, -1.0f});
+        const float dir[4] = {dir_cfg[0], dir_cfg[1], dir_cfg[2], dir_cfg[3]};
         std::vector<float> target;
         int swing_leg = -1;
         float swing_peak = 0.0f;
@@ -644,8 +667,10 @@ public:
 
     void Run() override
     {
-        // 2.5s：下蹲 0.29 m（0.537→0.250）需要足够慢，快了触地冲击会把机身弹歪。
-        Interpolate(percent_getdown, rl.now_state.motor_state.q, rl.start_state.motor_state.q, 2.5f, "Getting down", true);
+        // 下趴时长：默认 2.5s（狗骨架下蹲 0.29m 需要足够慢，快了触地冲击会把机身弹歪）。
+        // 带装 ACR8W 从 base.yaml 读 getdown_s，按实际上装高度调整。
+        Interpolate(percent_getdown, rl.now_state.motor_state.q, rl.start_state.motor_state.q,
+                    rl.params.Get<float>("getdown_s", 2.5f), "Getting down", true);
     }
 
     void Exit() override {}

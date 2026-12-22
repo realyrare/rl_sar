@@ -5,6 +5,8 @@
 
 #include "rl_sdk.hpp"
 
+#include <filesystem>
+
 void RL::StateController(const RobotState<float>* state, RobotCommand<float>* command)
 {
     auto updateState = [&](std::shared_ptr<FSMState> statePtr)
@@ -274,8 +276,9 @@ void RL::InitRL(std::string robot_config_path)
         this->history_obs_buf = ObservationBuffer(1, this->obs_dims, history_length, this->params.Get<std::string>("observations_history_priority"));
     }
 
-    // init model
-    std::string model_path = std::string(POLICY_DIR) + "/" + robot_config_path + "/" + this->params.Get<std::string>("model_name");
+    // init model（路径同样经版本库解析，与 ReadYaml 一致）
+    const std::string physical_path = ResolvePolicyPath(robot_config_path);
+    std::string model_path = std::string(POLICY_DIR) + "/" + physical_path + "/" + this->params.Get<std::string>("model_name");
     this->model = InferenceRuntime::ModelFactory::load_model(model_path);
     if (!this->model)
     {
@@ -512,9 +515,77 @@ std::vector<T> ReadVectorFromYaml(const YAML::Node &node)
     return values;
 }
 
+std::string RL::ResolvePolicyPath(const std::string& logic_path) const
+{
+    // 代码里写的路径第一段是机器人名，如 "ancnW1/robot_lab" → 机器人 "ancnW1"，剩下 "/robot_lab"
+    const size_t slash = logic_path.find('/');
+    const std::string robot = (slash == std::string::npos) ? logic_path : logic_path.substr(0, slash);
+    const std::string rest = (slash == std::string::npos) ? "" : logic_path.substr(slash);  // 含前导 '/'
+
+    // 情况 1：有 ACTIVE → 读里面的版本名，去 versions/<版本名>/ 下找
+    // 情况 2：没有 ACTIVE → 看该机器人有没有版本库：
+    //         有 versions/ 目录却没 ACTIVE = 忘了指定版本，打 ERROR 并拒绝启动；
+    //         连 versions/ 都没有（其他厂商走老路径）= 原样返回，行为不变。
+    const std::string active_file = std::string(POLICY_DIR) + "/" + robot + "/ACTIVE";
+    std::ifstream ifs(active_file);
+    if (!ifs.good())
+    {
+        std::error_code ec;
+        const std::string versions_dir = std::string(POLICY_DIR) + "/" + robot + "/versions";
+        if (std::filesystem::is_directory(versions_dir, ec))
+        {
+            std::cout << LOGGER::ERROR << "[POLICY] " << robot
+                      << " 已建立版本库(versions/)，但缺少 ACTIVE 文件指定用哪个版本: " << active_file << std::endl;
+            throw std::runtime_error("Version library exists but ACTIVE is missing for robot: " + robot);
+        }
+        return logic_path;
+    }
+    std::string version;
+    std::getline(ifs, version);
+    // 手敲 ACTIVE 时可能带空格或回车，去掉首尾空白
+    version.erase(0, version.find_first_not_of(" \t\r\n"));
+    version.erase(version.find_last_not_of(" \t\r\n") + 1);
+    if (version.empty())
+    {
+        std::error_code ec;
+        const std::string versions_dir = std::string(POLICY_DIR) + "/" + robot + "/versions";
+        if (std::filesystem::is_directory(versions_dir, ec))
+        {
+            std::cout << LOGGER::ERROR << "[POLICY] " << robot
+                      << " 的 ACTIVE 文件为空，未指定版本: " << active_file << std::endl;
+            throw std::runtime_error("ACTIVE is empty for robot: " + robot);
+        }
+        return logic_path;
+    }
+
+    const std::string version_dir = std::string(POLICY_DIR) + "/" + robot + "/versions/" + version;
+    // ACTIVE 写了版本名，但对应版本目录不存在 → 打 ERROR 日志并抛异常拒绝启动。
+    // 不能静默 return：否则 ReadYaml 只会打印 "file does not exist" 就返回，
+    // 程序带着一堆代码默认值继续跑，真机上就是"以为跑的是新版本，其实跑的是默认值"。
+    std::error_code ec;
+    if (!std::filesystem::is_directory(version_dir, ec))
+    {
+        std::cout << LOGGER::ERROR << "[POLICY] ACTIVE 指定的版本目录不存在: " << version_dir
+                  << "（ACTIVE 内容='" << version << "'，请检查版本名拼写或目录是否已部署）" << std::endl;
+        throw std::runtime_error("ACTIVE specifies missing version directory: " + version_dir);
+    }
+    // 版本目录存在但缺关键文件，同样拒绝启动
+    if (!std::filesystem::exists(version_dir + "/base.yaml", ec))
+    {
+        std::cout << LOGGER::ERROR << "[POLICY] 版本目录缺少 base.yaml: " << version_dir << std::endl;
+        throw std::runtime_error("Version directory missing base.yaml: " + version_dir);
+    }
+
+    const std::string resolved = robot + "/versions/" + version + rest;
+    std::cout << LOGGER::INFO << "[POLICY] " << logic_path << " -> " << resolved << std::endl;
+    return resolved;
+}
+
 void RL::ReadYaml(const std::string& file_path, const std::string& file_name)
 {
-    std::string config_path = std::string(POLICY_DIR) + "/" + file_path + "/" + file_name;
+    // 物理路径经版本库解析；YAML 顶层键仍用逻辑路径 file_path（保持兼容）
+    const std::string physical_path = ResolvePolicyPath(file_path);
+    std::string config_path = std::string(POLICY_DIR) + "/" + physical_path + "/" + file_name;
     YAML::Node config;
     try
     {

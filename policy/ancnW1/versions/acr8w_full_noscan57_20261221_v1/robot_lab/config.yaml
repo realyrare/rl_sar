@@ -1,0 +1,122 @@
+# =============================================================================
+# rl_sar deployment config for ANCN ACR8W (wheeled-legged quadruped)
+# Policy/RL params -> maps to rl_sar: policy/acr8w/robot_lab/config.yaml
+#
+# NOTE: 本 config 当前加载的权重是 ACR8W mass124 extend run 的 model_57800.pt：
+#   logs/rsl_rl/ancn_acr8w_rough/2026-12-15_17-54-29_acr8w_mass124_extend
+#   （从 rsl_rl checkpoint 用 play.py 导出 JIT/ONNX）
+#   选择依据（2026-12-16）：
+#     - 500/1000 轮窗口综合评分均最高；
+#     - 500 轮均值：reward=67.30, err_xy=0.934, err_yaw=0.639, terrain=5.32；
+#     - 当前 Isaac Lab 验证使用该权重；如需末期权重，可替换为 model_67600.pt。
+#   观测布局 / PD / default_dof_pos / action_scale / 扭矩限制均与本次训练一致。
+#   训练配置：robot_lab/.../config/wheeled/ancn_acr8w/rough_env_cfg.py
+#   网络结构：actor_hidden_dims=[512,256,128], activation=elu（见 agent.yaml）
+#   权重：policy/acr8w/robot_lab/policy.pt；ONNX：policy.onnx
+#
+# Observation layout (57 dims, MUST stay in this order):
+#   [ 0: 3] ang_vel            base_ang_vel (body frame)  * 0.25
+#   [ 3: 6] gravity_vec        projected_gravity          * 1.0
+#   [ 6: 9] commands           base_velocity cmd (vx,vy,wz) * [1.5, 1.0, 1.0]
+#                              ACR8W joystick/kbd2js scaling: full ly -> vx=1.5 m/s
+#   [ 9:25] dof_pos            joint_pos_rel_without_wheel  * 1.0   (wheel idx -> 0)
+#   [25:41] dof_vel            joint_vel_rel                * 0.05
+#   [41:57] actions            last_action                  * 1.0
+# =============================================================================
+
+ancnW1/robot_lab:
+  # 部署用 ONNX（当前构建是 ONNX Runtime）；policy.pt 仅归档备用，不加载
+  model_name: "policy.onnx"
+
+  num_observations: 57
+  observations: ["ang_vel", "gravity_vec", "commands", "dof_pos", "dof_vel", "actions"]
+  observations_history: []                    # no obs history in this policy
+  observations_history_priority: "time"       # unused when history is empty
+
+  default_commands: [0.0, 0.0, 0.0]
+
+  # env.yaml: every policy ObsTerm uses clip=(-100, 100)
+  clip_obs: 100.0
+
+  # env.yaml actions.joint_pos.clip / actions.joint_vel.clip = (-100, 100)
+  # agent.yaml clip_actions = null (policy output is NOT squashed to [-1,1]),
+  # so the wide clip is intentional and must stay this wide.
+  clip_actions_lower: [-100.0, -100.0, -100.0,
+                       -100.0, -100.0, -100.0,
+                       -100.0, -100.0, -100.0,
+                       -100.0, -100.0, -100.0,
+                       -100.0, -100.0, -100.0, -100.0]
+  clip_actions_upper: [100.0, 100.0, 100.0,
+                       100.0, 100.0, 100.0,
+                       100.0, 100.0, 100.0,
+                       100.0, 100.0, 100.0,
+                       100.0, 100.0, 100.0, 100.0]
+
+  # --- PD gains used while the RL policy is running ---
+  # Identical to ACR8W training (ancn.py actuators):
+  # hip 160/20, thigh 180/20, calf 60/6, wheel 0/0.6
+  rl_kp: [160.0, 180.0, 60.0,
+          160.0, 180.0, 60.0,
+          160.0, 180.0, 60.0,
+          160.0, 180.0, 60.0,
+          0.0, 0.0, 0.0, 0.0]
+  rl_kd: [20.0, 20.0, 6.0,
+          20.0, 20.0, 6.0,
+          20.0, 20.0, 6.0,
+          20.0, 20.0, 6.0,
+          0.6, 0.6, 0.6, 0.6]
+
+  fixed_kp: [160.0, 180.0, 60.0,
+             160.0, 180.0, 60.0,
+             160.0, 180.0, 60.0,
+             160.0, 180.0, 60.0,
+             0.0, 0.0, 0.0, 0.0]
+  fixed_kd: [20.0, 20.0, 6.0,
+             20.0, 20.0, 6.0,
+             20.0, 20.0, 6.0,
+             20.0, 20.0, 6.0,
+             0.6, 0.6, 0.6, 0.6]
+
+  num_of_dofs: 16
+  wheel_indices: [12, 13, 14, 15]
+
+  # --- Action scaling (must reproduce Isaac Lab action terms exactly) ---
+  # ACR8W mass124 extend run: joint_pos scale hip=0.10, thigh=0.12, calf=0.25;
+  #                            joint_vel scale all wheels = 5.0
+  action_scale: [0.10, 0.12, 0.25,
+                 0.10, 0.12, 0.25,
+                 0.10, 0.12, 0.25,
+                 0.10, 0.12, 0.25,
+                 5.0, 5.0, 5.0, 5.0]
+
+  # --- Observation scalings ---
+  # base_lin_vel is disabled in training (policy receives no lin_vel),
+  # but the scale is kept for reference in case you enable it later.
+  lin_vel_scale: 2.0
+  ang_vel_scale: 0.25
+  dof_pos_scale: 1.0
+  dof_vel_scale: 0.05
+  # commands_scale [1.5,1,1] 保留：键盘/摇杆满轴 ly=1.0 → vx=1.5 m/s，
+  # 与训练命令范围 vx±1.5 一致。若改为直接下发物理速度命令，需改回 [1,1,1]。
+  commands_scale: [1.5, 1.0, 1.0]
+
+  torque_limits: [110.0, 110.0, 110.0,
+                  110.0, 110.0, 110.0,
+                  110.0, 110.0, 110.0,
+                  110.0, 110.0, 110.0,
+                  19.3, 19.3, 19.3, 19.3]
+
+  default_dof_pos: [0.00, 0.523599, 1.501875,
+                    0.00, -0.523599, 1.497560,
+                    0.00, -0.523599, 1.497560,
+                    0.00, 0.523599, -1.501875,
+                    0.00, 0.00, 0.00, 0.00]
+
+  # 与 base.yaml 保持一致（ancnW1 代码实际走 leg_motor_map，本键不参与腿/轮路由；
+  # 保留一份相同的表避免 InverseJointMapping 等通用逻辑读到不一致的值）
+  joint_mapping: [0, 1, 2, 4, 5, 6, 8, 9, 10, 12, 13, 14, 3, 7, 11, 15]
+
+  # 轮子前馈力矩不加 -rl_kd*dq 阻尼项（必须 false）。
+  # SetCommand 侧已算 kd*(cmd_dq - dq)，若这里再减一次，稳态轮速只有指令的一半。
+  # 训练导出的 config 漏了这一项，而代码默认 true——补上，否则轮速跟踪减半、全身抖动。
+  wheel_tau_damping: false

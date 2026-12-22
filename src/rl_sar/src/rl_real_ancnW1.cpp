@@ -12,7 +12,8 @@
  *   - GetState() 把电机反馈填回 RobotState
  *
  * 关键设计决策：
- *   1. 电机 Kp/Kd 字段强制置 0（避免与 tau 里的 PD 项重复 → 等效刚度从 3*rl_kp 变回 2*rl_kp）
+ *   1. 电机 Kp/Kd 字段按当前策略配置透传（与 tau 里的 PD 项叠加 → 等效刚度 = 2×rl_kp；
+ *      具体数值由 config.yaml 决定，旧狗骨架 40→等效 80，新带装版本待确认 2 倍关系）
  *   2. 轮子电机用纯速度模式（dq 有值，q=0x8000 编码的 0）
  *   3. CAN ID 始终用 0x00（手册 §3.2.1 主站 CANID）
  *   4. msgid 单调递增，便于上层定位丢失/乱序的帧
@@ -354,10 +355,10 @@ void RL_Real_AncnW1::ConfigureMotorTypes()
     //
     // 注意这是**电机能力**，不是机构限幅：
     //   · 这里决定 16 位原始值 ↔ 物理量的映射区间，以及下发前的 clamp 上限
-    //   · 策略/机构层限幅仍是 policy/ancnW1/base.yaml 的 torque_limits = 113 N·m
+    //   · 策略/机构层限幅是当前版本 base.yaml 的 torque_limits（旧狗骨架 113 / 新带装 110 N·m）
     //     （URDF effort 值，比电机能力小得多，先由 RL 输出侧 clamp 生效）
-    //   → 两者不要混为一谈：把 torque_limits 也改成 650 会让策略输出放大 5.7 倍，
-    //     等于把训练时的 effort 限制放开，直接失去平衡。
+    //   → 两者不要混为一谈：把 torque_limits 也改成 650 会把训练时的 effort 限制放开约 6 倍，
+    //     策略输出远超训练分布，直接失去平衡。
     // ========================================================================
 
     MotorTypeConfig default_cfg;          // 兜底：仍按 P 系列通用值
@@ -717,8 +718,8 @@ void RL_Real_AncnW1::GetState(RobotState<float> *state)
  * @param[in] command 策略输出的关节命令，字段含义（下标为 policy 顺序）：
  *        command->motor_command.q[16]     目标位置 rad
  *        command->motor_command.dq[16]    目标速度 rad/s
- *        command->motor_command.kp[16]    刚度（rl_kp，腿 40 / 轮 0）
- *        command->motor_command.kd[16]    阻尼（rl_kd，腿 1.0 / 轮 0.6）
+ *        command->motor_command.kp[16]    刚度（rl_kp，数值由当前版本 config.yaml 决定）
+ *        command->motor_command.kd[16]    阻尼（rl_kd，数值由当前版本 config.yaml 决定）
  *        command->motor_command.tau[16]   前馈力矩 N·m（已含 rl_kp 的 PD 项）
  *
  * @note 为何 Fault 时直接 return 而不是发"零位零力矩"？
@@ -1405,13 +1406,16 @@ void RL_Real_AncnW1::AssembleRunFrames(
     //
     //    依据 config.yaml 注释（英文原文转述）：位置项会被计算两次
     //    （output_dof_tau + SetCommand 里的 kp*(cmd_q - q)），
-    //    因此等效刚度/阻尼 = 2 倍：legs 40/1.0 == Isaac 的 stiffness 80 / damping 2.0
+    //    因此等效刚度/阻尼 = 2 × config.yaml 的 rl_kp/rl_kd。
+    //    旧狗骨架：rl_kp=40 → 等效 80（= 训练侧 Isaac stiffness 80）。
+    //    新带装版本：config 填 160/180/60 → 等效 320/360/120，⚠️ 是否正确取决于训练侧
+    //    真实 stiffness 是 160 还是 80——上板前必须确认（见 version.yaml notes）。
     //
     //    推导（手册 §3.1 阻抗模型）：
     //      电机力矩 = Kp*(q_cmd - q_fb) + Kd*(dq_cmd - dq_fb) + tau_ff
-    //    透传时 Kp=rl_kp=40、tau_ff=output_dof_tau=40*(target-pos)-1.0*vel：
-    //      = 80*(target-pos) - 2.0*vel   ← 正好等于 Isaac stiffness 80 / damping 2.0 ✓
-    //    若清零，等效只剩 40 —— 机器人刚度腰斩、站不起来。
+    //    透传时 Kp=rl_kp、tau_ff=output_dof_tau=rl_kp*(target-pos)-rl_kd*vel：
+    //      = 2*rl_kp*(target-pos) - 2*rl_kd*vel   ← 等效 2 倍
+    //    若清零，等效只剩 1 倍 —— 机器人刚度腰斩、站不起来。
     //
     //    轮毂无此问题：轮毂走 CANopen，不经过本函数。
 

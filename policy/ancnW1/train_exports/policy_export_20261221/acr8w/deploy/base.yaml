@@ -1,0 +1,94 @@
+# =============================================================================
+# rl_sar deployment config for ANCN ACR8W (wheeled-legged quadruped)
+# Robot-level params -> maps to rl_sar: policy/acr8w/base.yaml
+#
+# All values are taken from the ACR8W mass124 extend run:
+#   logs/rsl_rl/ancn_acr8w_rough/2026-12-15_17-54-29_acr8w_mass124_extend
+#   selected checkpoint: model_57800.pt
+#
+# DOF order used below (training order, preserved from env.yaml joint_names):
+#   0  fl_hip_joint      1  fl_thigh_joint   2  fl_calf_joint
+#   3  fr_hip_joint      4  fr_thigh_joint   5  fr_calf_joint
+#   6  hl_hip_joint      7  hl_thigh_joint   8  hl_calf_joint
+#   9  hr_hip_joint      10 hr_thigh_joint   11 hr_calf_joint
+#   12 fl_wheel_joint    13 fr_wheel_joint   14 hl_wheel_joint  15 hr_wheel_joint
+# =============================================================================
+
+acr8w:
+  # --- Timing: must match training ---
+  # env.yaml: sim.dt = 0.005, decimation = 4  -> control period = 0.02 s (50 Hz)
+  dt: 0.005
+  decimation: 4
+
+  # --- Fixed PD gains (used by GetUp / GetDown interpolation states) ---
+  # source: ancn.py ACR8W actuators
+  fixed_kp: [160.0, 180.0, 60.0,
+             160.0, 180.0, 60.0,
+             160.0, 180.0, 60.0,
+             160.0, 180.0, 60.0,
+             0.0, 0.0, 0.0, 0.0]
+  fixed_kd: [20.0, 20.0, 6.0,
+             20.0, 20.0, 6.0,
+             20.0, 20.0, 6.0,
+             20.0, 20.0, 6.0,
+             0.6, 0.6, 0.6, 0.6]
+
+  num_of_dofs: 16
+
+  # Wheels are the last 4 DOFs (wheel_joint_names in training cfg)
+  wheel_indices: [12, 13, 14, 15]
+
+  # --- Torque limits ---
+  # source: ancn.py ACR8W -> leg actuator effort_limit = 110.0 N.m
+  #                          wheel actuator effort_limit = 19.3 N.m
+  torque_limits: [110.0, 110.0, 110.0,
+                  110.0, 110.0, 110.0,
+                  110.0, 110.0, 110.0,
+                  110.0, 110.0, 110.0,
+                  19.3, 19.3, 19.3, 19.3]
+
+  # --- Default joint positions ---
+  # source: env.yaml init_state.joint_pos -> ACR8W mass124 extend M20-like stance
+  # NOTE: this is the reference pose that joint_pos_rel is measured against
+  #       and that position actions are added to (use_default_offset = true).
+  #       Training base pos is (0.0, 0.0, 0.446); rl_sar has no base-height
+  #       field here, so set this in the MuJoCo scene during sim2sim setup.
+  default_dof_pos: [0.00, 0.523599, 1.501875,
+                    0.00, -0.523599, 1.497560,
+                    0.00, -0.523599, 1.497560,
+                    0.00, 0.523599, -1.501875,
+                    0.00, 0.00, 0.00, 0.00]
+
+  # Joint names in the same order as the DOF vectors above
+  joint_names: ["fl_hip_joint", "fl_thigh_joint", "fl_calf_joint",
+                "fr_hip_joint", "fr_thigh_joint", "fr_calf_joint",
+                "hl_hip_joint", "hl_thigh_joint", "hl_calf_joint",
+                "hr_hip_joint", "hr_thigh_joint", "hr_calf_joint",
+                "fl_wheel_joint", "fr_wheel_joint", "hl_wheel_joint", "hr_wheel_joint"]
+
+  # TODO(hardware): only used by ROS/Gazebo controllers - replace with the
+  # actual controller topic names exposed by your ANCN SDK.
+  joint_controller_names: ["fl_hip_controller", "fl_thigh_controller", "fl_calf_controller",
+                           "fr_hip_controller", "fr_thigh_controller", "fr_calf_controller",
+                           "hl_hip_controller", "hl_thigh_controller", "hl_calf_controller",
+                           "hr_hip_controller", "hr_thigh_controller", "hr_calf_controller",
+                           "fl_wheel_controller", "fr_wheel_controller",
+                           "hl_wheel_controller", "hr_wheel_controller"]
+
+  # SDK joint index -> training joint index.
+  # Identity here, i.e. assumes your SDK already reports joints in the order
+  # listed above. TODO(hardware): reorder if the SDK order differs.
+  joint_mapping: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+
+  # --- RL policy PD gains (used by RLLocomotion inference; must match training) ---
+  # source: ancn.py ACR8W actuators -> hip 160/20, thigh 180/20, calf 60/6, wheel 0/0.6
+  rl_kp: [160.0, 180.0, 60.0,
+          160.0, 180.0, 60.0,
+          160.0, 180.0, 60.0,
+          160.0, 180.0, 60.0,
+          0.0, 0.0, 0.0, 0.0]
+  rl_kd: [20.0, 20.0, 6.0,
+          20.0, 20.0, 6.0,
+          20.0, 20.0, 6.0,
+          20.0, 20.0, 6.0,
+          0.6, 0.6, 0.6, 0.6]
