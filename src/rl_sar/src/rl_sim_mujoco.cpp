@@ -61,7 +61,40 @@ RL_Sim::RL_Sim(int argc, char **argv)
         std::make_unique<mj::GlfwAdapter>(),
         &cam, &opt, &pert, /* is_passive = */ false);
 
-    std::string filename = std::string(CMAKE_CURRENT_SOURCE_DIR) + "/../rl_sar_zoo/" + this->robot_name + "_description/mjcf/" + this->scene_name + ".xml";
+    // 模型路径：与策略共用 policy/<robot>/ACTIVE 的版本名，保证模型与策略版本同步。
+    // 有 ACTIVE → 强制走 versions/<版本>/mjcf/scene.xml；文件不存在就抛异常拒绝启动，
+    //           绝不回退到老路径（否则你不知道加载的是哪个版本，和策略静默失败同类问题）。
+    // 无 ACTIVE → 其他厂商未用版本库，走老路径 mjcf/<scene_name>.xml（保留兼容）。
+    std::string desc_dir = std::string(CMAKE_CURRENT_SOURCE_DIR) + "/../rl_sar_zoo/" + this->robot_name + "_description";
+    std::string filename;
+    {
+        std::string active_file = std::string(POLICY_DIR) + "/" + this->robot_name + "/ACTIVE";
+        std::ifstream ifs(active_file);
+        if (ifs.good())
+        {
+            std::string version;
+            std::getline(ifs, version);
+            version.erase(0, version.find_first_not_of(" \t\r\n"));
+            version.erase(version.find_last_not_of(" \t\r\n") + 1);
+            if (version.empty())
+            {
+                throw std::runtime_error("ACTIVE is empty for robot: " + this->robot_name + ", cannot select MuJoCo model");
+            }
+            filename = desc_dir + "/versions/" + version + "/mjcf/scene.xml";
+            std::ifstream chk(filename);
+            if (!chk.good())
+            {
+                throw std::runtime_error("Versioned MuJoCo scene not found: " + filename + " (ACTIVE='" + version + "')");
+            }
+            std::cout << LOGGER::INFO << "[MuJoCo] 版本库模型: " << version << std::endl;
+        }
+        else
+        {
+            filename = desc_dir + "/mjcf/" + this->scene_name + ".xml";
+            std::cout << LOGGER::WARNING << "[MuJoCo] 无 ACTIVE，走老路径: " << filename << std::endl;
+        }
+    }
+    std::cout << LOGGER::INFO << "[MuJoCo] 加载场景: " << filename << std::endl;
 
     // start physics thread
     // 不能 detach：PhysicsThread 结束时会 mj_deleteData/mj_deleteModel，
