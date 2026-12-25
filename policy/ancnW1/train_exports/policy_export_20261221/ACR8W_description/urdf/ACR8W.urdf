@@ -262,9 +262,16 @@
       </geometry>
     </collision>
   </link>
+  <!-- 【人为补充，原导出 URDF 无此行】轮关节加 effort/actuatorfrcrange=19.3：
+       原导出 continuous 轮 joint 无 <limit>，urdf2mjcf 0.1.3 因此兜底 ctrlrange="-1 1"，
+       与训练侧 env.yaml wheel effort_limit=19.3 / 真机轮毂额定 19.3 N·m 不符。
+       此处 4 个轮 joint 统一补 effort="19.3"（URDF 力矩上限）与
+       actuatorfrcrange="-19.3 19.3"（urdf2mjcf 0.1.3 读取的字段，见 convert.py:261）。
+       这是部署侧人工标注，非训练原始产物，重转 MJCF 前须保留以免再退化为 ±1。 -->
   <joint
     name="fl_wheel_joint"
-    type="continuous">
+    type="continuous"
+    actuatorfrcrange="-19.3 19.3">
     <origin
       xyz="-0.24176 0.01095 -0.063666"
       rpy="0 0 0" />
@@ -274,6 +281,7 @@
       link="fl_wheel" />
     <axis
       xyz="0 -1 0" />
+    <limit effort="19.3" />
   </joint>
   <link
     name="fr_hip">
@@ -492,7 +500,8 @@
   </link>
   <joint
     name="fr_wheel_joint"
-    type="continuous">
+    type="continuous"
+    actuatorfrcrange="-19.3 19.3">
     <origin
       xyz="-0.24148 -0.01095 -0.064705"
       rpy="0 0 0" />
@@ -502,6 +511,7 @@
       link="fr_wheel" />
     <axis
       xyz="0 1 0" />
+    <limit effort="19.3" />
   </joint>
   <link
     name="hl_hip">
@@ -720,7 +730,8 @@
   </link>
   <joint
     name="hl_wheel_joint"
-    type="continuous">
+    type="continuous"
+    actuatorfrcrange="-19.3 19.3">
     <origin
       xyz="0.24148 0.01095 -0.064705"
       rpy="0 0 0" />
@@ -730,6 +741,7 @@
       link="hl_wheel" />
     <axis
       xyz="0 -1 0" />
+    <limit effort="19.3" />
   </joint>
   <link
     name="hr_hip">
@@ -948,7 +960,8 @@
   </link>
   <joint
     name="hr_wheel_joint"
-    type="continuous">
+    type="continuous"
+    actuatorfrcrange="-19.3 19.3">
     <origin
       xyz="0.24176 -0.01095 -0.063666"
       rpy="0 0 0" />
@@ -958,5 +971,6 @@
       link="hr_wheel" />
     <axis
       xyz="0 1 0" />
+    <limit effort="19.3" />
   </joint>
 </robot>
