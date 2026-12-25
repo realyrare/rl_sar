@@ -12,7 +12,7 @@
 > | 244 维观测 / height_scan 恒 0 | **57 维 blind，无 height_scan** |
 > | `default_dof_pos` 全 0 | **带装站姿** `[0,0.524,1.502, ...]` |
 > | `torque_limits=113 N·m` | **110 N·m** |
-> | `rl_kp=40/40/40`、`rl_kd=1/1/1` | **160/180/60、20/20/6**（⚠️ 2 倍等效刚度待确认，见下） |
+> | `rl_kp=40/40/40`、`rl_kd=1/1/1` | **160/180/60、20/20/6**（直填训练侧 stiffness/damping，等效 1×） |
 > | `fixed_kd=2.0`（阻尼缓降 10N·m） | **20/20/6**（同样 dq → 100N·m，需实测） |
 > | 机构质量 150kg / 骨架 | **124.332 kg 带装上装**（URDF 实测） |
 > | 配置路径 `policy/ancnW1/base.yaml` | **`policy/ancnW1/versions/<版本名>/`，版本名由 `policy/ancnW1/ACTIVE` 指定** |
@@ -167,24 +167,23 @@ Byte62-63  保留
 
 ### 4.1 ⚠️ 绝对不要把电机 Kp 清零
 
-这是最容易踩的坑，`config.yaml` 的注释已经点明：
-
-> rl_sar applies the position term twice (`output_dof_tau` + `SetCommand`'s `kp*(cmd_q-q)`),
-> so the effective stiffness/damping are **2x** the values below:
-> legs `40/1.0` here == **Isaac stiffness 80 / damping 2.0**
-
-按手册 §3.1 阻抗模型展开：
+RL 态 `motor_command.tau[i] = 0`（`RLControl()`，`rl_sdk.cpp:723`），`ComputeOutput` 算出的 `output_dof_tau` 进的是无人消费的队列；下发到电机的只有位置/速度/阻抗字段。按手册 §3.1 阻抗模型：
 
 ```
-电机力矩 = Kp*(q_cmd - q_fb) + Kd*(dq_cmd - dq_fb) + τ_ff
+电机力矩 = Kp*(q_cmd - q_fb) + Kd*(dq_cmd - dq_fb) + τ_ff(=0)
+         = rl_kp*(target - q) - rl_kd*dq
 ```
+
+所以**等效刚度/阻尼 = 1 × `rl_kp`/`rl_kd`，直接等于训练侧 Isaac 的 stiffness/damping**，配置值直接照抄训练值即可（无需折半）：
 
 | 方案 | 代入 | 等效刚度 | 结果 |
 |---|---|---|---|
-| **透传** `Kp=40,Kd=1.0,τ_ff=40Δp-1.0·v` | `40Δp + 1.0(0-v) + (40Δp - 1.0v)` = **80Δp - 2.0v** | **80 / 2.0** | ✅ 与训练一致 |
-| 清零 `Kp=0,Kd=0` | `0 + 0 + (40Δp - 1.0v)` | 40 / 1.0 | ❌ 刚度腰斩，站不起来 |
+| **透传** `Kp=rl_kp, Kd=rl_kd, τ_ff=0` | `rl_kp*(target-q) - rl_kd*dq` | `1×rl_kp` | ✅ 与训练一致 |
+| 清零 `Kp=0,Kd=0` | `0` | 0 | ❌ 关节失去刚度，站不起来 |
 
 所以 `AssembleRunFrames()` 里 **`motor_command.kp/kd` 原样透传**，代码中有醒目注释标注勿改。
+
+> 注：旧骨架 `rl_kp=40` 而训练侧 `stiffness=80`（已核对），是历史沿袭"2 倍等效"旧假设误除 2 的结果——RL 态实际刚度只有训练侧一半，因 40kg 骨架轻、刚度需求低未暴露。新版本已按 1× 直填训练值。
 
 ### 4.2 轮子自动满足"禁止位置控制"
 

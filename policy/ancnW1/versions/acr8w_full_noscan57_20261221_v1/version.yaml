@@ -46,12 +46,12 @@ parent: ancnw1_frame_scan244_20261204_v1  # 从哪个版本派生，便于追溯
 notes: |                               # 自由备注（重要待办写这里）
   带装机身总质量 124.332 kg（URDF 实测），训练 run 名 mass124 与此一致。
 
-  【上板前必须确认 — 1】2 倍刚度问题：
-    旧版本 rl_kp=40 是训练侧 IsaaC stiffness=80 的一半（SetCommand 透传 kp 再算一次，
-    等效 2×40=80）。新 config 注释称 "training stiffness hip160/thigh180/calf60"，
-    若这是训练侧原值，则部署值应填一半（80/90/30），否则实机等效 320/360/120 翻倍失稳。
-    训练侧 ancn.py 不在本机，无法核实——请用训练机源码确认后再上电。
-    相关代码注释：rl_real_ancnW1.cpp:1404-1414、README_ancnW1.md:154。
+  【已澄清】PD 刚度口径（1×，非 2×）：
+    RL 态 motor_command.tau=0，output_dof_tau 进无人消费的死队列，
+    等效刚度 = 1×rl_kp，直填训练侧 stiffness 即可（本版本 160/180/60、20/20/6 正确，无需折半）。
+    旧骨架 rl_kp=40 而训练侧 stiffness=80（已核对）是历史沿袭"2 倍等效"旧假设误除 2，
+    实际刚度只有训练侧一半，40kg 轻骨架未暴露。
+    相关代码：rl_sdk.cpp:723 RLControl()、rl_real_ancnW1.cpp:1404 AssembleRunFrames()。
 
   【上板前必须确认 — 2】阻尼缓降放大 10 倍：
     fixed_kd 从 2.0 改为 20/20/6，CheckSafety 阻尼缓降 tau=-fixed_kd*dq，
@@ -61,5 +61,8 @@ notes: |                               # 自由备注（重要待办写这里）
   【上板前必须确认 — 3】倾角保护阈值 60°/200ms 硬编码，带装质心更高，
     安全评审曾建议 30~35°；建议配置化并复核（当前代码 rl_real_ancnW1.cpp:1275-1285）。
 
-  【仿真中确认】Passive 稳定半蹲姿态，替换 passive_pos / pre_getup_pos 的站姿占位值。
-  确认前禁止真机 Passive 态长时间运行——站姿重心高，124kg 机身靠 kp 撑住有风险。
+  【待调整】Passive 低重心半蹲姿态（thigh=0, calf=±1.0，policy 顺序）：
+    base.yaml passive_pos 与 acr8w.xml keyframe[0] 已同步为此 crouch。
+    ⚠ 实测：passive_kp=40（沿用旧骨架默认）撑不住 124kg，塌到 root_z≈0.165/calf≈0 坐地、
+      roll 缓慢单向漂；kp≥400 才能真正维持 crouch（root_z≈0.342、calf≈0.95、max|tau|≈23 N·m）。
+    待办：提高 passive_kp/passive_kd 并重跑 sim2sim 复验，再确认真机 crouch 上装离地间隙。

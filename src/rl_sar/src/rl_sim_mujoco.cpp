@@ -280,8 +280,9 @@ void RL_Sim::RobotControl()
     {
         static const char *kFollowBody = "base_link";   // M20 机身刚体名
         static int follow_body_id = -2;
-        static bool follow_enabled = true;              // 默认开启跟拍
+        static bool follow_enabled = false;             // 默认关闭跟拍：鼠标可自由旋转/平移/缩放；按 Z 开启跟拍
         static bool follow_ready = false;               // 首帧是否已摆好机位
+        static bool camera_placed = false;              // 是否已摆过初始机位（跟拍关闭时也摆一次）
         static int last_key_code = -1;
 
         if (follow_body_id == -2)
@@ -345,6 +346,23 @@ void RL_Sim::RobotControl()
                 sim->cam.lookat[i] += 0.25 * (tx[i] - sim->cam.lookat[i]);
             }
             sim->cam.azimuth = yaw * 180.0 / 3.14159265358979 + 170.0;    // 170°≈机身正后方
+        }
+        else if (!camera_placed && follow_body_id >= 0)
+        {
+            // 跟拍关闭时，仅在首帧摆一次初始机位对着机身，之后完全交给鼠标，
+            // 不再每周期覆盖 azimuth/lookat，鼠标可自由旋转/平移/缩放。
+            const mjtNum *p = this->mj_data->xpos + 3 * follow_body_id;
+            sim->cam.type = mjCAMERA_FREE;
+            sim->camera = 0;
+            sim->cam.distance = 1.9;
+            sim->cam.elevation = -14.0;
+            sim->cam.azimuth = 170.0;    // 机身正后方视角
+            sim->cam.lookat[0] = p[0];
+            sim->cam.lookat[1] = p[1];
+            sim->cam.lookat[2] = p[2] + 0.15;
+            camera_placed = true;
+            std::cout << LOGGER::INFO
+                      << "Camera: 自由视角（鼠标左键旋转/右键平移/滚轮缩放；按 Z 开启跟拍）" << std::endl;
         }
     }
 

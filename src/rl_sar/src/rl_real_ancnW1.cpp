@@ -12,8 +12,8 @@
  *   - GetState() 把电机反馈填回 RobotState
  *
  * 关键设计决策：
- *   1. 电机 Kp/Kd 字段按当前策略配置透传（与 tau 里的 PD 项叠加 → 等效刚度 = 2×rl_kp；
- *      具体数值由 config.yaml 决定，旧狗骨架 40→等效 80，新带装版本待确认 2 倍关系）
+ *   1. 电机 Kp/Kd 字段按当前策略配置透传（RL 态 motor_command.tau=0，
+ *      等效刚度 = 1×rl_kp，直接对应训练侧 stiffness）
  *   2. 轮子电机用纯速度模式（dq 有值，q=0x8000 编码的 0）
  *   3. CAN ID 始终用 0x00（手册 §3.2.1 主站 CANID）
  *   4. msgid 单调递增，便于上层定位丢失/乱序的帧
@@ -1404,20 +1404,16 @@ void RL_Real_AncnW1::AssembleRunFrames(
 
     // 2) Kp/Kd **原样透传**，不要清零！
     //
-    //    依据 config.yaml 注释（英文原文转述）：位置项会被计算两次
-    //    （output_dof_tau + SetCommand 里的 kp*(cmd_q - q)），
-    //    因此等效刚度/阻尼 = 2 × config.yaml 的 rl_kp/rl_kd。
-    //    旧狗骨架：rl_kp=40 → 等效 80（= 训练侧 Isaac stiffness 80）。
-    //    新带装版本：config 填 160/180/60 → 等效 320/360/120，⚠️ 是否正确取决于训练侧
-    //    真实 stiffness 是 160 还是 80——上板前必须确认（见 version.yaml notes）。
+    //    RL 态 motor_command.tau[i] = 0（RLControl()，rl_sdk.cpp:723），
+    //    ComputeOutput 算出的 output_dof_tau 进的是无人消费的死队列，
+    //    故只有电机端这一份 PD：等效刚度/阻尼 = 1 × rl_kp/rl_kd，
+    //    直接对应训练侧 Isaac 的 stiffness/damping。若清零则关节失去位置刚度、站不起来。
     //
-    //    推导（手册 §3.1 阻抗模型）：
-    //      电机力矩 = Kp*(q_cmd - q_fb) + Kd*(dq_cmd - dq_fb) + tau_ff
-    //    透传时 Kp=rl_kp、tau_ff=output_dof_tau=rl_kp*(target-pos)-rl_kd*vel：
-    //      = 2*rl_kp*(target-pos) - 2*rl_kd*vel   ← 等效 2 倍
-    //    若清零，等效只剩 1 倍 —— 机器人刚度腰斩、站不起来。
+    //    电机阻抗模型（手册 §3.1）：
+    //      电机力矩 = Kp*(q_cmd - q_fb) + Kd*(dq_cmd - dq_fb) + tau_ff(=0)
+    //               = rl_kp*(target - pos) - rl_kd*vel
     //
-    //    轮毂无此问题：轮毂走 CANopen，不经过本函数。
+    //    轮毂无此问题：轮毂走 PV 速度模式，不经过本函数。
 
     // 3) 每条总线一帧
     for (int bus = 0; bus < kJointBusCount; ++bus)
