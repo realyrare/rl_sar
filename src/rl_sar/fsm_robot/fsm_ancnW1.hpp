@@ -180,11 +180,8 @@ public:
     // 仍是外力可推动的松软手感。
     void Run() override
     {
-        // Passive 目标姿态（POLICY 顺序 12 腿 + 4 轮）。
-        // 原狗骨架 crouch 姿态硬编码于此；现改为从 base.yaml 的 passive_pos 读取，
-        // 默认值即原狗骨架值（向后兼容：旧版本 YAML 无该键时行为不变）。
-        // 带装 ACR8W 首次上板暂用站姿占位：passive_pos = default_dof_pos，
-        // 待仿真确认稳定半蹲姿态后再改配置（见版本 version.yaml notes）。
+        // Passive 目标姿态（POLICY 顺序 12 腿 + 4 轮），从 base.yaml 的 passive_pos 读取；
+        // 默认值即原狗骨架 crouch（向后兼容：旧版本 YAML 无该键时行为不变）。
         static const std::vector<float> crouch_pos_default = {
              0.00, -0.785,  1.222,
              0.00, -0.785,  1.222,
@@ -234,7 +231,6 @@ public:
     float percent_getup = 0.0f;
     // GetUp 中间姿态（POLICY 顺序 12 腿 + 4 轮），从 base.yaml 的 pre_getup_pos 读取。
     // 默认全 0 = 原狗骨架值（URDF 零位即屈膝站姿，无需深蹲中间态）。
-    // 带装 ACR8W 暂用站姿占位（同 passive_pos），待仿真确认后再改配置。
     std::vector<float> pre_running_pos = {
         0.00, 0.00, 0.00, 0.00, 0.00, 0.00,
         0.00, 0.00, 0.00, 0.00, 0.00, 0.00,
@@ -663,13 +659,24 @@ public:
     {
         percent_getdown = 0.0f;
         rl.now_state = *fsm_state;
+        rl.start_state = rl.now_state;   // 冻结进入下趴时的姿态作为插值起点（此前漏设，
+                                         // start_state 停留在上次 GetUp 的快照，导致起点错误）
     }
 
     void Run() override
     {
+        // 下趴目标 = Passive 的 crouch 姿态（与按 P 一致），而非旧的 start_state 快照。
+        static const std::vector<float> crouch_pos_default = {
+             0.00, -0.785,  1.222,
+             0.00, -0.785,  1.222,
+             0.00,  0.785, -1.222,
+             0.00,  0.785, -1.222,
+             0.00,  0.00,  0.00,  0.00
+        };
+        const std::vector<float> passive_pos = rl.params.Get<std::vector<float>>("passive_pos", crouch_pos_default);
         // 下趴时长：默认 2.5s（狗骨架下蹲 0.29m 需要足够慢，快了触地冲击会把机身弹歪）。
         // 带装 ACR8W 从 base.yaml 读 getdown_s，按实际上装高度调整。
-        Interpolate(percent_getdown, rl.now_state.motor_state.q, rl.start_state.motor_state.q,
+        Interpolate(percent_getdown, rl.start_state.motor_state.q, passive_pos,
                     rl.params.Get<float>("getdown_s", 2.5f), "Getting down", true);
     }
 

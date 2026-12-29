@@ -23,7 +23,7 @@ decisions:                             # 适配决策 + 理由（每个非常规
   joint_mapping: "改为与 base.yaml 一致的旧重排表；训练导出是恒等表，但 ancnW1 走 leg_motor_map，统一避免歧义"
   torque_limits: "113→110；按 ACR8W 训练侧 ankle/leg effort_limit=110"
   default_dof_pos: "全0→带装站姿；抄自训练 env.yaml init_state.joint_pos"
-  fsm_shape: "passive_pos/pre_getup_pos 暂用站姿占位；half_track 0.22→0.115（URDF 实测）"
+  fsm_shape: "passive_pos=crouch、pre_getup_pos=先伸直calf；half_track 0.22→0.115（URDF 实测）"
   hardware_layer: "CAN/IMU/轮毂阈值/斜坡限幅沿用旧 ancnW1 版本"
 
 shape_source:                          # 形态参数来源说明（区分自动提取与人工指定）
@@ -32,8 +32,8 @@ shape_source:                          # 形态参数来源说明（区分自动
   wheel_radius: "URDF collision cylinder radius=0.11（自动）"
   front_leg_sign: "URDF thigh axis 推导，暂沿用旧值 -1.0（待真机确认）"
   turn_dir: "URDF wheel axis 推导，暂沿用旧值（待真机确认）"
-  passive_pos: "训练产物无此概念；暂用站姿占位（待仿真确认）"
-  pre_getup_pos: "训练产物无此概念；暂用站姿占位（待仿真确认）"
+  passive_pos: "训练产物无此概念；用低重心 crouch（thigh=0, calf=±1.0）"
+  pre_getup_pos: "训练产物无此概念；起身中间态（calf 伸直、thigh=0）"
 
 verification:                          # 验证进度（随测试推进更新）
   build: pass                          # 编译通过
@@ -61,8 +61,8 @@ notes: |                               # 自由备注（重要待办写这里）
   【上板前必须确认 — 3】倾角保护阈值 60°/200ms 硬编码，带装质心更高，
     安全评审曾建议 30~35°；建议配置化并复核（当前代码 rl_real_ancnW1.cpp:1275-1285）。
 
-  【待调整】Passive 低重心半蹲姿态（thigh=0, calf=±1.0，policy 顺序）：
-    base.yaml passive_pos 与 acr8w.xml keyframe[0] 已同步为此 crouch。
-    ⚠ 实测：passive_kp=40（沿用旧骨架默认）撑不住 124kg，塌到 root_z≈0.165/calf≈0 坐地、
-      roll 缓慢单向漂；kp≥400 才能真正维持 crouch（root_z≈0.342、calf≈0.95、max|tau|≈23 N·m）。
-    待办：提高 passive_kp/passive_kd 并重跑 sim2sim 复验，再确认真机 crouch 上装离地间隙。
+  【已完成】CRUTCH / 起身 / 站姿调参（sim2sim，真实 3.2.7 引擎复验）：
+    passive_pos 用 crouch、passive_kp=400（旧默认 40 撑不住 124kg）；
+    pre_getup_pos 先伸直 calf 再张开 thigh，避免起身瞬间侧倾；
+    fixed_kp=[480,540,180]（原 320/360/120 撑 124kg 站姿 30 分钟会侧倾到 roll≈5.6°）。
+    真机仍需确认 crouch 上装离地间隙、阻尼缓降与倾角保护阈值。

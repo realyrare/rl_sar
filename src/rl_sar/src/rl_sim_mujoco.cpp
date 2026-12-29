@@ -367,7 +367,6 @@ void RL_Sim::RobotControl()
     }
 
     this->GetState(&this->robot_state);
-
     this->StateController(&this->robot_state, &this->robot_command);
 
     if (this->control.current_keyboard == Input::Keyboard::H && this->control.last_keyboard != Input::Keyboard::H)
