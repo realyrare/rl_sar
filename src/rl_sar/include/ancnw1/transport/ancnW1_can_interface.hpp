@@ -30,6 +30,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -78,8 +79,10 @@ public:
      * @return true=成功，false=失败（权限不足/接口不存在/未配置为 FD）
      *
      * 前置条件（用户态执行一次即可）：
-     *   sudo ip link set can0 down
-     *   sudo ip link set can0 up type can bitrate 1000000 dbitrate 5000000 fd on
+     *   sudo ip link set can2 down
+     *   sudo ip link set can2 up type can fd on bitrate 1000000 dbitrate 5000000 \
+     *        sample-point 0.75 dsample-point 0.75
+     *   （采样点 0.75 见 EYou-RP 协议 §0；5Mbps 数据段用默认 0.5 易误码）
      *
      * 注意：
      *   - 需要 CAP_NET_RAW 权限；通常以 root 启动或给可执行文件 capability
@@ -95,16 +98,22 @@ public:
 
     /**
      * @brief 发送一帧 CAN-FD
-     * @param can_id 11 位 CAN ID（标准帧）
+     * @param can_id 帧 ID：标准帧取低 11 位；eff=true 时按 29 位扩展帧发送（需带 CAN_EFF_FLAG 语义，
+     *               本函数内部自动按 eff 决定用 CAN_EFF_FLAG 还是 CAN_SFF_MASK 掩码）
      * @param data 数据指针
-     * @param len 数据字节数（≤64）；CAN-FD 自动启用当 len>8
+     * @param len 数据字节数（≤64）
+     * @param eff 是否扩展帧（29 位 ID）。默认 false = 老意优私有协议的标准帧；
+     *            CANopen 广播帧 0x0636F000 需传 true
+     * @param brs 是否置 CANFD_BRS（数据段切 5Mbps）。默认 true = 老协议行为；
+     *            CANopen 0x080 触发帧要求无 BRS，需传 false
      * @return true=成功进入内核队列，false=失败
      *
      * 注意：
      *   - 非阻塞模式（setsockopt(SNDTIMEO) 短超时）；失败时应重试
-     *   - 主站帧一般用 CANID=0x00，从站帧 CANID=0x01~0x06（手册 §3.2.1）
+     *   - 默认参数保持老协议（标准帧 + BRS）行为不变，新增协议按需显式传 eff/brs
      */
-    bool Send(uint32_t can_id, const uint8_t *data, size_t len);
+    bool Send(uint32_t can_id, const uint8_t *data, size_t len,
+              bool eff = false, bool brs = true);
 
     /**
      * @brief 同步接收一帧（带超时）
@@ -124,6 +133,17 @@ public:
 
     /// 停止后台接收线程（join）
     void StopReceiveThread();
+
+    /**
+     * @brief 注册"原始帧回调"：ReceiveLoop 每收到一帧（不论长度/ID）都会先调用它，
+     *        再走老的 12 字节槽位分派。供新协议（CANopen TPDO）自行解析多路变长帧，
+     *        老协议不注册则完全无感。
+     * @param cb 回调签名 (can_id, data, len)；can_id 已去掉 EFF/RTR 等标志位，仅保留纯 ID
+     *
+     * 线程安全：回调在后台接收线程执行，设置/读取由 raw_cb_mtx_ 保护；
+     *          注册应在 StartReceiveThread 之前完成，避免运行中热替换。
+     */
+    void SetRawFrameCallback(std::function<void(uint32_t, const uint8_t *, size_t)> cb);
 
     /**
      * @brief 获取电机最新反馈（线程安全，无锁轮询版）
@@ -213,6 +233,10 @@ private:
     /// 用于上电自检 —— 若固件的反馈 ID 不是 1~6，帧会被静默丢弃，
     /// 表现为"所有电机 never received"，不给实际 ID 就无从判断。
     std::atomic<int> unknown_id_logs_{0};
+
+    /// 原始帧回调（新协议 TPDO 解析用；为空时 ReceiveLoop 不额外调用）
+    std::function<void(uint32_t, const uint8_t *, size_t)> raw_cb_;
+    mutable std::mutex raw_cb_mtx_;  ///< 保护 raw_cb_ 的设置与读取
 };
 
 }  // namespace ancn_w1

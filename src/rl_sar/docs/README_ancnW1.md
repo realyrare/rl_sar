@@ -20,11 +20,13 @@
 > **配置权威来源**：`policy/ancnW1/versions/acr8w_full_noscan57_20261221_v1/`
 > 下的 `base.yaml`、`robot_lab/config.yaml`、`version.yaml`（含完整注释与三个上板前必须确认的风险项）。
 >
-> **协议层内容**（CAN 帧格式、字节序、电机映射、IMU、轮毂 PV 模式）与新版本无关，正文仍然有效。
+> **协议层内容**（CAN 帧格式、字节序、电机映射、IMU）与新版本无关，正文仍然有效；
+> **轮毂协议已切换为新 CANopen 协议**，见下方与 `eyou_rp_canopen_protocol.md`。
 
 > 📘 **协议速查手册**：关节电机 / 轮毂电机 / IMU 三套协议的 BOM 型号、帧长、
 > 每个字节的含义已统一收档于 **`ancnW1_protocol_reference.md`**（与代码逐字节核对），
-> 排障先看它；意优协议厂商原文见 `yiyou_wheel_protocol.md`。
+> 排障先看它；**轮毂当前主用协议（CANopen DS402 PV）完整文档见 `eyou_rp_canopen_protocol.md`**，
+> 旧私有协议（回退用）及厂商原文见 `yiyou_wheel_protocol.md`。
 
 > ⚠️ **当前状态：代码已编译通过，但从未在真实硬件上运行过。**
 > 协议框架、字节序、映射关系均已按手册实现；**电机型号阈值、CANID 分配、反馈寻址等必须先跟厂商确认**（见 [§6](#6-待厂商确认的阻塞项)），否则通电有风险。
@@ -290,41 +292,39 @@ sudo ./cmake_build/bin/rl_real_ancnW1
 ## 6. 待厂商确认的阻塞项
 
 > **2026-11-10 架构定型（Q2 已解决）**：
-> 4 个轮毂电机走 **CANopen**（独立总线，经典 CAN）；12 个关节电机走 **2 条 CAN-FD**
-> （每条 6 个）；IMU 走 **RS-485**。
+> 4 个轮毂电机走 **第 3 路 CAN-FD can2**（新 CANopen DS402 PV 协议，见 `eyou_rp_canopen_protocol.md`）；
+> 12 个关节电机走 **2 条 CAN-FD**（每条 6 个）；IMU 走 **RS-485**。
 > - ✅ **Q2 关闭**：每条 CAN-FD 恰好 6 个电机 = 单帧 6 槽位，一帧装满，
 >   不存在"第 2 帧被同一批电机重复接收"。代码已重构为双总线（`kJointBusCount=2`，
 >   每条总线一套 `CanInterface` + `MotorFsm`），`base.yaml` 增加
 >   `joint_can_ifs` / `leg_motor_map`。
 > - ✅ **Q5 关闭**：单总线带宽需求从 4.8 Mbps 降到约 2.4 Mbps（6 电机/总线），裕量充足。
-> - Q3/Q4 只剩关节电机需要确认；轮毂反馈帧规则见意优协议
->   （`yiyou_wheel_protocol.md` §4.1.3：CAN ID = 设备 ID，12 字节）。
+> - Q3/Q4 只剩关节电机需要确认；轮毂反馈为 4 路 TPDO（速度/状态字/故障码/温度），
+>   见 `eyou_rp_canopen_protocol.md` §3 步骤 7。
 > - ✅ **Q1 关节型号关闭**：12 个关节电机全部为 **P100MAX-S**（T ±650 N·m / KD_MAX 50 /
 >   V ±65 rad/s），已写入 `ConfigureMotorTypes()` 并按型号解析反馈（§4.4）。
 >   轮毂电机 = **意优**（品牌 2026-11-24 确认）；链路 = **第三路 CAN-FD can2**
->   （2026-11-24 定案：RK3588 共 3 路，can0/can1 关节 6+6、can2 轮毂 4 个）。
-> - **✅ 轮毂驱动骨架已实现**（2026-11-24）：`YiyouWheelDriver`
->   （`ancnW1_wheel_driver.hpp/cpp`）——PV 速度指令（0x80+N float）+ MIT 广播
->   （8 槽位交叉打包，调试/降级档）+ 广播使能/失能（0x00）+ 12 字节应答解析
->   （复用 `CanInterface` 接收线程与新鲜度判定）。集成于 `rl_real_ancnW1.cpp`：
->   can2 打开失败只告警不阻塞腿关节；policy 12~15 的 dq 直接映射 PV 目标速度，
->   反馈照常进观测。寄存器读写（Pn3 自动对齐 / Pn7 整定）留待
->   ReceiveLoop 加扩展帧过滤后实现，先走厂商上位机。
->   **未在真机验证**——上电核对 Q6 剩余项（槽位映射 / Pn3 区间 / 使能 DLC）。
+>   （RK3588 共 3 路，can0/can1 关节 6+6、can2 轮毂 4 个）。
+> - **✅ 轮毂驱动已实现（新协议主用，老协议回退）**：`base.yaml` 的 `wheel_protocol`
+>   二选一，默认 `"canopen"` → `CanOpenWheelDriver`（`ancnW1_canopen_wheel_driver.hpp/cpp`）：
+>   上电 7 步握手（NMT/心跳/TPDO 映射/PV/使能，逐步等 SDO 应答）+ 200Hz 下发
+>   `0x60FF` 速度广播与 `0x080` 触发帧 + 4 路 TPDO 解析；`"yiyou_legacy"` →
+>   `YiyouWheelDriver`（旧私有协议，见 `yiyou_wheel_protocol.md`）。
+>   两套都继承 `WheelDriverBase`，集成于 `rl_real_ancnW1.cpp`：can2 打开失败只告警不阻塞腿关节；
+>   policy 12~15 的 dq 映射为轮毂目标速度。**未在真机验证**——上电核对
+>   `eyou_rp_canopen_protocol.md` §7 的节点 ID↔轮位映射、握手应答、状态字位定义。
 
 ### Q1. ✅ 关节型号 BOM（腿 2026-11-10 / 轮毂 2026-11-16，全部确认）
 
 **答复**：12 个腿关节全部为 **P100MAX-S**；4 个轮毂电机品牌 = **意优**（2026-11-24 确认）。
 轮毂**链路已定案**（2026-11-24）：第三路 **CAN-FD can2**（RK3588 板卡共 3 路 CAN-FD），
 无需 USB 转 CANopen 适配器，直接 SocketCAN。
-**应用层协议已到手**（意优《CAN-FD 关节通信协议方案 V1.0》，收档于
-`yiyou_wheel_protocol.md`）：与腿的 P 系列协议**不同构**——
-- MIT 广播帧 CAN ID 0x80，64 字节 = 8 槽 × 8 字节（pos 16bit + vel/kp/kd/tor 各 12bit 位交叉）；
-- 应答帧 CAN ID = 设备 ID，12 字节（16bit 故障状态、MOS/线圈双温度）；
-- 使能 = CAN ID 0x00 标准帧 Byte0=0x01（广播）；
-- 配置（Pn3 阈值 / 模式 / 零位 / 故障清除）走 29bit 扩展帧寄存器。
-`MotorDriver` 不做改造复用，轮毂单独实现 `YiyouWheelDriver`（MIT 线性映射数学可复用）。
-协议默认 Pn3（±60 N·m）与 BOM 记录 P65（±50 N·m）不一致，上电先读寄存器对齐（见 Q6）。
+**应用层协议（当前主用）**：意优新 **EYou-RP CANopen（CiA301 + DS402 PV）** 协议，
+完整说明见 `eyou_rp_canopen_protocol.md`——7 步握手（NMT/心跳/TPDO 映射/PV 模式/使能），
+运行期 `0x0636F000` 广播帧下发 `0x60FF` 速度 + `0x080` 触发 4 路 TPDO 反馈，
+与腿的 P 系列协议**不同构**，单独实现 `CanOpenWheelDriver`。
+早期私有协议（PV float `0x80+N` / MIT 广播 `0x80` / Pn3 寄存器）已降为回退，
+收档于 `yiyou_wheel_protocol.md`，由 `YiyouWheelDriver` 实现。
 
 手册 §3.3.4 阈值表：
 
@@ -335,13 +335,13 @@ sudo ./cmake_build/bin/rl_real_ancnW1
 | **P100MAX-S（本项目腿关节）** | **650** | **50** | **±65** |
 | W110-S / W150-S | 30 | 5 | ±300 |
 | W190-S | 50 | 5 | ±200 |
-| **P65（本项目轮毂，接口待定）** | **50** | **5** | **±65** |
+| P65（旧 BOM 轮毂，仅回退协议参考） | 50 | 5 | ±65 |
 
 **已落地**：
 - `ConfigureMotorTypes()`：can0 / can1 的 id 1-6 设为 P100MAX-S（`t = ±650`、`kd_max = 50`）；can2 的 id 1-4 设为 P65（`t = ±50`、`kd_max = 5`）；
 - 阈值表改为**按 总线×电机 ID 索引**（`types_[3][17]`）：腿和轮都从 id 1 开始编号但型号不同，按 ID 一维索引会互相覆盖；
 - `ParseFeedback()` 改为**按 (总线, 电机 ID) 取阈值**，此前用固定 ±30 解析力矩，对 P100MAX-S 会把读数放大 21.7 倍；全部调用点（FSM 两处 + `GetState` 一处）均已传入总线与 ID；
-- 轮毂阈值已预配进 `MotorDriver` 型号表的 bus=2 槽位：轮子驱动（意优协议，独立于 `MotorDriver`）未实现前 `SetCommand` 只告警丢弃；±50 N·m（BOM 记录）作为安全限幅依据，实际以意优 Pn3 寄存器读回值为准。
+- 轮毂驱动独立于 `MotorDriver`，现走新 CANopen 协议（`CanOpenWheelDriver`，见 `eyou_rp_canopen_protocol.md`），旧私有协议（`YiyouWheelDriver`）保留回退；P65 阈值表仅作历史 BOM 记录。
 
 **⚠ 关键区分 —— 两个"力矩上限"不要混**：
 
@@ -352,10 +352,8 @@ sudo ./cmake_build/bin/rl_real_ancnW1
 
 **113 不要改成 650**：那等于把训练时的 effort 限制放开 5.7 倍，策略会输出远超训练分布的力矩，直接失去平衡。真实下发力矩永远由 113 先截断，650 只是协议层不会被误判超范围。
 
-> ✅ 轮毂电机型号已确认（2026-11-16）：**P65**（T ±50 N·m / KD_MAX 5 / V ±65 rad/s），
-> 阈值已预配进 `ConfigureMotorTypes()` 的 bus=2 占位槽。意优轮毂驱动实现时，
-> ±50 N·m 作为电机能力上限参与单位换算与安全限幅（机构限幅仍是 19.3 N·m），
-> 实际打包区间以 Pn3 寄存器读回值为准（协议默认 ±60，与 BOM 不一致，见 Q6）。
+> ✅ 轮毂电机品牌 = **意优**（2026-11-24 确认），当前主用 CANopen DS402 PV 协议
+> （`eyou_rp_canopen_protocol.md`），机构限幅 19.3 N·m；旧私有协议的 Pn3/打包区间资料见 `yiyou_wheel_protocol.md`。
 
 ### Q2. ✅ 16 个电机如何寻址（已解决 —— 2026-11-10 架构定型）
 
@@ -372,7 +370,7 @@ sudo ./cmake_build/bin/rl_real_ancnW1
 - `AssembleRunFrames()` 每条总线组一帧（6 槽位），不再有 3 帧 16 电机的旧逻辑；
 - `MotorFsm` 每条总线实例化一次，`SetMotorIds({1..6})`；
 - `base.yaml` 新增 `joint_can_ifs` / `leg_motor_map`（policy → [总线, ID]）。
-- 轮毂驱动待实现（意优协议，`yiyou_wheel_protocol.md`），当前 `WheelCommandStub()` 只告警不发帧。
+- 轮毂驱动已实现（`CanOpenWheelDriver`，新 CANopen 协议见 `eyou_rp_canopen_protocol.md`），与腿驱动解耦。
 
 **已明确**：电机 ID 出厂全 `0x03`，需用厂商工具**逐个**改成 1-6（流程与风险见 Q3）；
 反馈帧 CAN ID 即电机 ID（手册 §3.2.1 已明确，见 Q4）。
@@ -464,33 +462,25 @@ Fault 锁定后 Tick 不再重复检测：既避免 200Hz 刷日志，也避免�
 
 ---
 
-### Q6. 轮毂驱动待确认项（✅ 驱动已实现，上电前核对）
+### Q6. 轮毂驱动（新 CANopen 协议，上电前核对）
 
-**已确认**（2026-11-24）：轮毂 = 意优（EYOU **RP 系列一体化关节模组**，RP70L/RP70H/RP90L
-等，具体档位以 BOM 为准），can2（第三路 CAN-FD，SocketCAN）。**厂商两份 PDF 已收档
-docs/**：`意优RP系列行星关节CAN-FD通信协议.pdf` + `EYOU-RP关节模组用户手册V2.0-20260608-CN .pdf`
-（手册含 CANopen/CiA402 备用路径与 RP 系列规格：额定 48V DC / 最大 60V DC / 编码器 ≥17bit）。
-CAN-FD 协议 V1.0 逐节转录于 **`yiyou_wheel_protocol.md`**（已与 PDF 逐节核对）。
-与腿的 P 系列协议**不同构**，已单独实现 `YiyouWheelDriver`
-（`ancnW1_wheel_driver.hpp/cpp`，PV 主模式 + MIT 调试档 + 广播使能 + 12 字节应答解析），
-集成于 `rl_real_ancnW1.cpp`。
-
-**上电前仍需核对**（任一项不确定都不能让轮子上电转动；①②⑤协议原文仍未明示，已复核 PDF）：
+**已确认**：轮毂 = 意优（EYOU RP 系列一体化关节模组），can2（第三路 CAN-FD，SocketCAN）。
+**当前主用新协议**：EYou-RP CANopen（CiA301 + DS402 PV），完整握手 7 步、逐条指令、广播帧格式、
+CRC、TPDO 解析、术语表与排障见 **`eyou_rp_canopen_protocol.md`**；代码 `CanOpenWheelDriver`
+（`ancnW1_canopen_wheel_driver.hpp/cpp`），`base.yaml` 的 `wheel_protocol: "canopen"` 选用。
+旧私有协议资料见 `yiyou_wheel_protocol.md`（`wheel_protocol: "yiyou_legacy"` 回退用）。
 
 **上电前仍需核对**（任一项不确定都不能让轮子上电转动）：
 
 | # | 需要确认 | 风险 |
 |---|---|---|
-| 1 | MIT 广播帧 0x80 的**槽位 ↔ 设备 ID 映射**（槽 0 = 设备 1？） | 映射错 = 4 个轮子交叉收到错误指令 |
-| 2 | **广播指令的应答行为**：8 电机各回一帧？未用槽位（4 轮只用低 4 槽）的电机是否照常回？"一问一答 + 50ms 超时"如何落到广播语义 | 反馈解析错位 / 误判超时 |
-| 3 | **Pn3 实际值**：协议出厂默认 ±10 rad / ±60 rad/s / ±60 N·m / KP 500 / KD 10，上电先读 Pn3，主站打包区间（`base.yaml` 的 `wheel_*_min/max`）以读到值为准；**0xB0.03 输出力矩限制**（N·m）一并读回核对 | 区间不匹配 = 力矩/速度错倍率（腿上发生过 21.7 倍） |
-| ~~4~~ | ✅ **控制模式已定**（2026-11-24）：**PV 速度模式**（0x80+N float，电机内跑 Pn7 PI，抗坡道扰动）。`base.yaml` 落 `wheel_mode: "pv"`；MIT 保留为调试/降级档。速度反馈滤波可用 **0xB0.01 速度滤波截止频率（Hz）**在电机内做，主站不再滤 | Pn7 Kp/Ki 待上电整定 |
-| 5 | 使能帧（CAN ID 0x00）实际 **DLC**：8 还是 64？（协议定义数据域 8 字节，当前代码发 DLC=8） | 短帧可能被拒收 |
-| 6 | 电压 Byte8 量纲：字面"0–255 → 0–255 V"，额定 48V → 正常读数应 ≈48~54，上电核对读数即可判定量纲；温度映射同验 | 监控读数失真（不阻塞） |
-| 7 | **采样点**：协议接口章节写 75%，Pn2 默认却是仲裁域 80% / 数据域 75%（矛盾）→ 读 Pn2 实际值，对齐 SocketCAN 配置 | 位定时偏差，极端时误码 |
+| 1 | **节点 ID 1~4 ↔ FL/FR/HL/HR 映射**，用 `candump can2` 看 Boot-up `0x700+N` 核对 | 映射错 = 4 个轮子交叉收到错误速度 |
+| 2 | **握手 SDO 应答**：每步 `0x581~0x584` 是否逐条回 `0x60`（TPDO 映射每帧 6 条、其余每步 4 条）；代码等齐应答且 3s 超时中止 | 应答条数与固件不符会超时报错，需据 candump 对齐 |
+| 3 | **采样点 0.75**：`ip link` 用 `sample-point 0.75 dsample-point 0.75`（协议 §0），仲裁 1Mbps / 数据 5Mbps | 5Mbps 下默认 0.5 易误码 |
+| 4 | **状态字 0x6041 / 故障码 0x603F 位定义**：文档样例 `0x0231`=就绪/未使能/无故障，代码按 `0x004F` 掩码判使能/故障 | 状态判错 = 误报故障或漏报 |
 
-> ⚠ 在 **Pn3 区间对齐**之前不要上电转轮子：主站打包区间与电机 Pn3 不一致时，
-> 速度指令错倍率，轮子会按错误转速全速转。
+> ⚠ 新协议只上报速度/状态字/故障码/温度，**不报位置 q 与力矩 tau**（PV 模式不需要，代码中恒 0）；
+> 若后续策略需要轮角反馈，需另加 TPDO 映射 `0x6064` 位置对象。
 
 ### 上电核对清单（按操作顺序，2026-11-24 整理）
 
@@ -508,26 +498,22 @@ CAN-FD 协议 V1.0 逐节转录于 **`yiyou_wheel_protocol.md`**（已与 PDF �
   整排上电 = 6 路反馈挤进同一 slot）
 - [ ] 4 个轮毂设备 ID 确认为 1~4（意优 Device ID，出厂可能同为默认值）
 
-**阶段 2 — 寄存器读回（厂商上位机，或代码侧扩展帧读写实现后走 0xA0 帧通道）**
+**阶段 2 — 总线初始化（见 `eyou_rp_canopen_protocol.md` §2）**
 
-- [ ] 读 **Pn3** 全部子项（0x01~0x0A）→ 与 `base.yaml` 的
-  `wheel_p/v/t_min/max`、`wheel_kp_max/kd_max` **逐项核对**，不一致改 yaml
-  （Q6-3；Pn3 是定点编解码的标定基准，错一个数 = 全链路读数错倍率且不报错）
-- [ ] 读 **Pn08.01** 模式配置 = 02（PV）；读 **Pn2** 波特率/采样点与
-  `base.yaml` 总线配置一致
-- [ ] 读 **Pn4 / Pn5** 保护阈值（过压/过流/超速/过载），按 48V 系统核对量纲
+- [ ] `sudo ip link set can2 up type can fd on bitrate 1000000 dbitrate 5000000 \
+      sample-point 0.75 dsample-point 0.75`
+- [ ] `candump can2` 观察 4 个节点 Boot-up `0x700+N`
 
-**阶段 3 — 轮毂链路行为核对（Q6 剩余项，逐项上电验证）**
+**阶段 3 — 握手 7 步核对（见 `eyou_rp_canopen_protocol.md` §3，逐条上电验证）**
 
-- [ ] Q6-1：MIT 广播 0x80 槽位 ↔ 设备 ID 映射（只发使能帧，看谁回）
-- [ ] Q6-2：广播指令应答行为（4 个电机是否各回一帧、未用槽位是否照常回）
-- [ ] Q6-5：使能帧实际 DLC（当前代码发 8 字节）
-- [ ] Q6-6：电压 Byte8 / 温度量纲（不阻塞，读数核对）
+- [ ] Q6-1：4 个节点 ID ↔ FL/FR/HL/HR 映射
+- [ ] Q6-2：每步 `0x581~0x584` SDO 应答是否逐条回 `0x60`（TPDO 映射每帧 6 条、其余每步 4 条）
+- [ ] Q6-4：使能后状态字 `0x6041` 是否 `0x0027`、故障码 `0x603F` 是否 `0x0000`
 
-**阶段 4 — PV 速度环整定（Q6-4 收尾）**
+**阶段 4 — PV 速度试转**
 
-- [ ] Pn7 速度 Kp/Ki：先空载小速度阶跃（如 ±2 rad/s），观察无稳态误差、
-  无振荡；再带载复测。整定值记回本文档 §6 Q6-4
+- [ ] 空载小速度阶跃（如 `0x60FF = 417333 plus/s ≈ 5 rad/s`），观察 `0x180+N` 速度反馈跟得上、
+  无过流/超温；`0x080##000` 触发后 4 路 TPDO 均有上报
 
 **阶段 5 — IMU 上机（§7：驱动从未真机验证；协议收档见 `ancnW1_imu_protocol.md`）**
 
@@ -556,7 +542,7 @@ CAN-FD 协议 V1.0 逐节转录于 **`yiyou_wheel_protocol.md`**（已与 PDF �
 | `torque_limits` 保持 113 | `base.yaml` / `config.yaml` | **不要**按电机 T_MAX 改成 650：113 是 URDF 机构/训练 effort 限幅，650 是电机能力，两者分层，见 §6 Q1 |
 | `step_wheel_kp` 待改 | `policy/ancnW1/base.yaml` | 15.0 → 0.0 |
 | FSM 缺 3 个状态 | `fsm_ancnW1.hpp` | base.yaml 有 `jitter` / `step_in_place` / `step_turn` 配置，但 FSM 只实现了 4 个核心状态 |
-| 轮子位置反馈跳变 | `GetState()` | 手册 §2.2：轮毂电机不支持绝对位置记忆，上电时 `q` 会跳变。当前策略不观测轮子位置（`action_scale` 轮位置项已置 0），暂不影响，但字段仍填了 0 |
+| 轮子位置/力矩不报 | `CanOpenWheelDriver::GetFeedback` | 新 CANopen 协议只上报速度/状态字/故障码/温度，不报位置 q 与力矩 tau，代码中恒 0；当前策略不观测轮子位置/力矩，暂不影响。若需位置反馈须另加 TPDO 映射 `0x6064`（见 `eyou_rp_canopen_protocol.md` §5） |
 | ✅ default_dof_pos 已归零 | `base.yaml` | 2026-11-11 解决：确认 base.yaml 的 0.6/-1.0 是 m20 残留（FSM GetUp 注释 + config.yaml 训练记录都指向全 0，且该符号体系对 ancnW1 **反向**）。已改回全 0 并重写注释。若训练侧 init_state.joint_pos 将来有变，base.yaml / config.yaml / fsm 注释三处需同步 |
 | CANID 出厂 0x03 未烧录 | 硬件 | 12 个腿关节需用厂商工具**逐个**改成 1-6，流程与风险见 §6 Q3。未烧录时整排上电 = 6 路反馈挤进同一个 slot 3 |
 | 电机侧指令超时未确认 | 厂商固件 | 指令中断后电机是否自动停机仍未确认（§6 ②）；若固件无内置超时，主机卡死时电机保持最后力矩指令，需外部看门狗兜底 |
@@ -570,9 +556,10 @@ CAN-FD 协议 V1.0 逐节转录于 **`yiyou_wheel_protocol.md`**（已与 PDF �
   —— **PDF 已收档 `docs/智身奇点关节模组使用手册V1.2.pdf`**；
   P100MAX-S 阈值表（手册型号阈值章节）：p ±12.5 / v ±65 / t ±650 / KP 500 / KD 50，
   与 `ConfigureMotorTypes()` 数值一致（2026-11-24 逐项核对）
-- 轮毂电机：协议 PDF `docs/意优RP系列行星关节CAN-FD通信协议.pdf` +
-  使用手册 `docs/EYOU-RP关节模组用户手册V2.0-20260608-CN .pdf`（意优 RP 系列，
-  额定 48V / 最大 60V），转录收档 `docs/yiyou_wheel_protocol.md`
+- 轮毂电机（当前主用 CANopen 协议）：完整指令集、7 步握手、术语表见
+  **`docs/eyou_rp_canopen_protocol.md`**；旧私有协议转录与厂商 PDF 收档见 `docs/yiyou_wheel_protocol.md`
+  （`意优RP系列行星关节CAN-FD通信协议.pdf` + `EYOU-RP关节模组用户手册V2.0-20260608-CN .pdf`，
+  意优 RP 系列，额定 48V / 最大 60V）
 - IMU：手册 PDF `docs/imu_cum_cn.pdf`（Hipnuc Rev 1.2），收档 `docs/ancnW1_imu_protocol.md`
 - 协议章节：§3.1 力矩模型 / §3.2 帧格式 / §3.3 指令集 / §3.3.4 型号阈值表
 - 仿真对照：`policy/ancnW1/base.yaml`（关节映射注释详尽）、`policy/ancnW1/robot_lab/config.yaml`（RL 侧详细的 sim2real 说明）
@@ -800,7 +787,7 @@ C# 不调用时应当完全无感，真正要防的是"连上之后上位机崩�
 | **硬件闭环验证** | ❌ **未做** | **从未上电**；IMU / 相机待硬件到手 |
 | `torque_limits` = 113 | ✅ 正确 | 机构/训练 effort 限幅，与 P100MAX-S 的 650 N·m 电机能力是两层，**不要合并**（§6 Q1） |
 | 关节电机寻址 | ✅ 架构已解 | 12 关节拆 2 条 CAN-FD（6+6），每条一帧装满；代码已重构为双总线 |
-| 意优轮毂驱动 | 🔶 骨架已实现，未真机验证 | `YiyouWheelDriver`（`ancnW1_wheel_driver.hpp/cpp`）：PV 指令 0x80+N / MIT 广播 8 槽位交叉打包 / 广播使能 0x00 / 12 字节应答解析（复用 CanInterface 接收线程）。集成 `rl_real_ancnW1.cpp`：can2 打开失败不阻塞腿；policy 12~15 的 dq → PV 目标速度，反馈进观测。寄存器读写（Pn3 对齐/Pn7 整定）待 ReceiveLoop 加扩展帧过滤后实现，暂走厂商上位机。上电前核对 Q6：槽位映射 / Pn3 区间 / 使能 DLC |
+| 意优轮毂驱动 | 🔶 新协议已实现，未真机验证 | 主用 `CanOpenWheelDriver`（`ancnW1_canopen_wheel_driver.hpp/cpp`，CANopen DS402 PV：7 步握手 + SDO 应答监听 + 0x60FF 速度广播 + 0x080 触发 + 4 路 TPDO 解析）；`YiyouWheelDriver` 保留旧协议回退；两者继承 `WheelDriverBase`，`base.yaml wheel_protocol` 切换。集成 `rl_real_ancnW1.cpp`：can2 打开失败不阻塞腿；policy 12~15 的 dq → 轮毂目标速度。完整协议见 `eyou_rp_canopen_protocol.md`，上电前核对 Q6：节点映射 / 握手应答 / 采样点 / 状态字 |
 
 **结论**：代码链路约 95%，闭环验证 0%。严格来说 sim2real 适配**尚未完成** —— 直到有一帧真实反馈进来、且 policy 输出能驱动电机为止。
 

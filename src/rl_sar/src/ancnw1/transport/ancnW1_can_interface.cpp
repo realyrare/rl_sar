@@ -56,8 +56,9 @@ CanInterface::~CanInterface()
  * @return true=打开成功；false=失败（权限不足 / 接口不存在 / 内核不支持 FD）
  *
  * @warning 前置条件（用户态先执行一次，需要 root）：
- *   sudo ip link set can0 down
- *   sudo ip link set can0 up type can bitrate 1000000 dbitrate 5000000 fd on
+ *   sudo ip link set can2 down
+ *   sudo ip link set can2 up type can fd on bitrate 1000000 dbitrate 5000000 \
+ *        sample-point 0.75 dsample-point 0.75
  *
  * @note 为什么必须先在 `ip link` 里配波特率？
  *   Linux 的 CAN 波特率在网络设备层配置，socket 层无法设置。
@@ -191,7 +192,8 @@ void CanInterface::Close()
  *       200Hz 控制环里任何阻塞/异常都会让整条控制链停摆，
  *       丢一帧的代价远小于卡死。
  */
-bool CanInterface::Send(uint32_t can_id, const uint8_t *data, size_t len)
+bool CanInterface::Send(uint32_t can_id, const uint8_t *data, size_t len,
+                        bool eff, bool brs)
 {
     // 参数防御：fd 有效、数据非空、长度在 1~64
     if (sock_ < 0 || data == nullptr || len == 0 || len > kMaxFrameLen)
@@ -203,9 +205,12 @@ bool CanInterface::Send(uint32_t can_id, const uint8_t *data, size_t len)
     // canfd_frame 必须 8 字节对齐（sockcan 头文件已用 __attribute__((aligned(8))) 标注，
     // 这里声明成局部变量即自动满足对齐要求）
     struct canfd_frame frame {};   // 整体清零，未使用的 data 字节自动为 0
-    frame.can_id = can_id & CAN_SFF_MASK;  // 取低 11 位，确保是标准帧
-    frame.len = static_cast<__u8>(len);    // 实际负载长度（非 sizeof(frame)）
-    frame.flags = CANFD_BRS;               // 数据段提速到 5Mbps
+    // 老协议（eff=false）：取低 11 位标准帧，保持原行为；
+    // 新协议（eff=true）：置 CAN_EFF_FLAG 并按 29 位扩展帧掩码发送（如 0x0636F000）。
+    frame.can_id = eff ? ((can_id & CAN_EFF_MASK) | CAN_EFF_FLAG)
+                       : (can_id & CAN_SFF_MASK);
+    frame.len = static_cast<__u8>(len);           // 实际负载长度（非 sizeof(frame)）
+    frame.flags = brs ? CANFD_BRS : 0;            // 数据段是否切 5Mbps
     std::memcpy(frame.data, data, len);
 
     // 手册 §3.2.2：保留字节可填 0。frame 初始化已清零，此处再显式处理一次，
@@ -323,6 +328,13 @@ void CanInterface::StopReceiveThread()
     }
 }
 
+void CanInterface::SetRawFrameCallback(
+    std::function<void(uint32_t, const uint8_t *, size_t)> cb)
+{
+    std::lock_guard<std::mutex> lock(raw_cb_mtx_);
+    raw_cb_ = std::move(cb);
+}
+
 /**
  * @brief 后台接收线程主循环：持续读帧并按电机 ID 分派到本地缓存
  *
@@ -364,6 +376,21 @@ void CanInterface::ReceiveLoop()
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
             continue;
+        }
+
+        // 原始帧回调（新协议 TPDO 解析）：在老协议的"12 字节 + ID 1~16"过滤之前调用，
+        // 让 CANopen 多路变长帧（0x180/280/380/480+N，4/2/2/4 字节）也能被驱动解析。
+        // can_id 去掉 EFF/RTR 标志，仅保留纯 ID 位；回调在锁外执行，避免阻塞 setter。
+        {
+            std::function<void(uint32_t, const uint8_t *, size_t)> cb;
+            {
+                std::lock_guard<std::mutex> lock(raw_cb_mtx_);
+                cb = raw_cb_;
+            }
+            if (cb)
+            {
+                cb(frame.can_id & CAN_EFF_MASK, frame.data, frame.len);
+            }
         }
 
         // 反馈帧固定 12 字节（手册 §3.2.1）。长度不符说明是别的设备发的或是异常帧

@@ -66,3 +66,10 @@ notes: |                               # 自由备注（重要待办写这里）
     pre_getup_pos 先伸直 calf 再张开 thigh，避免起身瞬间侧倾；
     fixed_kp=[480,540,180]（原 320/360/120 撑 124kg 站姿 30 分钟会侧倾到 roll≈5.6°）。
     真机仍需确认 crouch 上装离地间隙、阻尼缓降与倾角保护阈值。
+
+  【已完成】轮毂切换新 CANopen 协议（base.yaml wheel_protocol="canopen"）：
+    新驱动 CanOpenWheelDriver（EYou-RP CANopen DS402 PV：7 步握手 + SDO 应答监听 +
+    0x60FF 速度广播 + 0x080 触发 + 4 路 TPDO 解析），旧 YiyouWheelDriver 保留回退，
+    两者继承 WheelDriverBase。完整协议文档 docs/eyou_rp_canopen_protocol.md；
+    广播帧编码经离线单测与文档逐字节比对通过。上电前核对节点 ID↔轮位、握手应答、
+    采样点 0.75、状态字 0x6041 位定义（见 README §6 Q6）。

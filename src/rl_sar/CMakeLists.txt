@@ -627,6 +627,7 @@ if(SYSTEM_TYPE STREQUAL "Linux" AND _BUILD_ancnW1)
         src/ancnw1/transport/ancnW1_can_interface.cpp
         src/ancnw1/joints/ancnW1_motor_driver.cpp
         src/ancnw1/wheels/ancnW1_wheel_driver.cpp
+        src/ancnw1/wheels/ancnW1_canopen_wheel_driver.cpp
         src/ancnw1/joints/ancnW1_motor_fsm.cpp
         src/ancnw1/imu/ancnW1_imu_hipnuc.cpp
         src/ancnw1/diag/ancnW1_log.cpp

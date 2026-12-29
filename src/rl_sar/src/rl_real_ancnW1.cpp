@@ -172,40 +172,50 @@ RL_Real_AncnW1::RL_Real_AncnW1(int argc, char **argv)
         else
         {
             wheel_can_->StartReceiveThread();
-            wheel_driver_ = std::make_unique<YiyouWheelDriver>(wheel_can_.get());
 
-            // 主站打包区间：必须与电机内 Pn3 寄存器一致（base.yaml wheel_thresholds）。
-            // 协议出厂默认 ±10 rad / ±60 rad/s / ±60 N·m / KP 500 / KD 10；
-            // 上电第一件事用厂商上位机读 Pn3 核对（README Q6 第 3 项）。
-            YiyouWheelDriver::Thresholds wt;
-            wt.p_min = this->params.Get<float>("wheel_p_min", wt.p_min);
-            wt.p_max = this->params.Get<float>("wheel_p_max", wt.p_max);
-            wt.v_min = this->params.Get<float>("wheel_v_min", wt.v_min);
-            wt.v_max = this->params.Get<float>("wheel_v_max", wt.v_max);
-            wt.t_min = this->params.Get<float>("wheel_t_min", wt.t_min);
-            wt.t_max = this->params.Get<float>("wheel_t_max", wt.t_max);
-            wt.kp_max = this->params.Get<float>("wheel_kp_max", wt.kp_max);
-            wt.kd_max = this->params.Get<float>("wheel_kd_max", wt.kd_max);
-            wheel_driver_->SetThresholds(wt);
-
-            // 控制模式（base.yaml wheel_mode：pv=主模式 / mit=调试降级档）
-            const std::string wm = this->params.Get<std::string>("wheel_mode", "pv");
-            if (wm == "mit")
+            // 按 base.yaml wheel_protocol 二选一轮毂驱动（canopen / yiyou_legacy）
+            const std::string protocol = this->params.Get<std::string>("wheel_protocol", "canopen");
+            const float wheel_v_max = this->params.Get<float>("wheel_v_max", 60.0f);
+            if (protocol == "yiyou_legacy")
             {
-                wheel_driver_->SetMode(YiyouWheelDriver::Mode::kMit);
+                // 老协议：意优私有 PV float / MIT 广播，仅作回退
+                auto legacy = std::make_unique<YiyouWheelDriver>(wheel_can_.get());
+                // 主站打包区间须与电机内 Pn3 寄存器一致（出厂默认 ±10/±60/±60/500/10）
+                YiyouWheelDriver::Thresholds wt;
+                wt.p_min = this->params.Get<float>("wheel_p_min", wt.p_min);
+                wt.p_max = this->params.Get<float>("wheel_p_max", wt.p_max);
+                wt.v_min = this->params.Get<float>("wheel_v_min", wt.v_min);
+                wt.v_max = this->params.Get<float>("wheel_v_max", wt.v_max);
+                wt.t_min = this->params.Get<float>("wheel_t_min", wt.t_min);
+                wt.t_max = this->params.Get<float>("wheel_t_max", wt.t_max);
+                wt.kp_max = this->params.Get<float>("wheel_kp_max", wt.kp_max);
+                wt.kd_max = this->params.Get<float>("wheel_kd_max", wt.kd_max);
+                legacy->SetThresholds(wt);
+                const std::string wm = this->params.Get<std::string>("wheel_mode", "pv");
+                if (wm == "mit")
+                {
+                    legacy->SetMode(YiyouWheelDriver::Mode::kMit);
+                }
+                wheel_driver_ = std::move(legacy);
+            }
+            else
+            {
+                // 新协议（默认）：CANopen DS402 PV + 意优广播封装
+                wheel_driver_ = std::make_unique<CanOpenWheelDriver>(
+                    wheel_can_.get(), wheel_node_ids_, wheel_v_max);
             }
 
             wheel_can_opened_ = true;
 
-            // 广播使能 4 个轮毂（协议 §4.1.1：CAN ID 0x00，Byte0=0x01）
-            if (wheel_driver_->Enable())
+            // 上电握手（新协议 7 步 NMT/心跳/PDO/PV/使能；老协议空操作）+ 使能
+            if (wheel_driver_->Init() && wheel_driver_->Enable())
             {
                 wheel_enabled_ = true;
             }
             else
             {
-                ANCN_WARN("ROBOT") << "轮毂使能帧未发出（总线 '" << wheel_if << "'）"
-                          << std::endl;
+                ANCN_WARN("ROBOT") << "轮毂初始化/使能失败（协议 '" << protocol
+                          << "'，总线 '" << wheel_if << "'）" << std::endl;
             }
         }
     }
@@ -399,9 +409,9 @@ void RL_Real_AncnW1::ConfigureMotorTypes()
     //
     // ⚠ 链路已定（2026-11-24）：第三路 CAN-FD（can2），品牌 = 意优。
     //   RK3588 共 3 路 CAN-FD：can0/can1 关节（6+6），can2 轮毂（4个）。
-    //   应用层协议已到手（意优 V1.0，docs/yiyou_wheel_protocol.md）：与 P 系列
-    //   不同构（0x80 广播 8 槽位交叉打包），已单独实现 YiyouWheelDriver；
-    //   本表无效但无害，阈值以意优 Pn3 寄存器读回值为准（上电核对 Q6-3）。
+    //   应用层主用新 CANopen DS402 PV 协议（docs/eyou_rp_canopen_protocol.md），
+    //   base.yaml wheel_protocol="canopen" 选 CanOpenWheelDriver，旧 YiyouWheelDriver 回退；
+    //   本表为旧协议占位阈值，新协议不使用，轮毂速度钳位见 base.yaml wheel_v_max。
     // ========================================================================
     MotorTypeConfig wheel_cfg;            // 意优轮毂（占位阈值，以 Pn3 读回值为准）
     wheel_cfg.p_min = -10.0f;
@@ -690,13 +700,13 @@ void RL_Real_AncnW1::GetState(RobotState<float> *state)
             }
 
             std::chrono::milliseconds age{0};
-            YiyouWheelDriver::Feedback fb;
-            if (wheel_driver_->GetLatestFeedbackFresh(
+            WheelFeedback fb;
+            if (wheel_driver_->GetFeedback(
                     static_cast<uint8_t>(dev), &fb, MotorFsm::kFeedbackTimeout, &age))
             {
-                state->motor_state.q[policy_idx]       = fb.q;     // rad
+                state->motor_state.q[policy_idx]       = fb.q;     // rad（新协议恒 0）
                 state->motor_state.dq[policy_idx]      = fb.dq;    // rad/s
-                state->motor_state.tau_est[policy_idx] = fb.tau;   // N·m
+                state->motor_state.tau_est[policy_idx] = fb.tau;   // N·m（新协议恒 0）
                 // motor_status_ / motor_age_ms_ 只覆盖 12 个腿关节（数组大小
                 // kNumLegJoints），轮子的 16bit 故障字如需进黑匣子，
                 // 先扩列（黑匣子 160 列定义联动），勿直接下标 12~15 写入。
@@ -865,7 +875,8 @@ void RL_Real_AncnW1::PolicyLegToBusMotor(int policy_idx, int *bus, uint8_t *moto
 }
 
 // ============================================================================
-// 轮毂指令下发（意优协议 PV 速度模式，can2，协议 docs/yiyou_wheel_protocol.md）
+// 轮毂指令下发（PV 速度模式，can2；新 CANopen 协议见 docs/eyou_rp_canopen_protocol.md，
+// 按 base.yaml wheel_protocol 选 CanOpenWheelDriver / YiyouWheelDriver）
 // ============================================================================
 
 void RL_Real_AncnW1::SendWheelCommands(const RobotCommand<float> *command)
@@ -876,21 +887,15 @@ void RL_Real_AncnW1::SendWheelCommands(const RobotCommand<float> *command)
         return;
     }
 
-    // PV 速度模式：policy 12~15 的 dq 直接映射为 0x80+N 的目标速度。
-    // 轮子是速度执行器（base.yaml：wheels are velocity-actuated），kp/kd/tau
-    // 三个分量在 PV 模式下无意义，不发送 —— 电机内部跑 Pn7 速度 PI。
-    // SendPvCommand 内部已按 ±v_max 钳位（错倍率安全线）。
+    // PV 速度模式：policy 12~15 的 dq 作为 4 个轮毂的目标速度（rad/s），
+    // 按 wheel_node_ids_ 顺序打包传给统一驱动接口；kp/kd/tau 不发送。
+    // 两版驱动内部都按 ±v_max 钳位（错倍率安全线）。
+    std::array<float, 4> wheel_rad_s{};
     for (size_t i = 0; i < wheel_node_ids_.size() && i < 4; ++i)
     {
-        const int dev = wheel_node_ids_[i];
-        if (dev < 1 || dev > YiyouWheelDriver::kMaxDeviceId)
-        {
-            continue;
-        }
-        wheel_driver_->SendPvCommand(
-            static_cast<uint8_t>(dev),
-            command->motor_command.dq[kNumLegJoints + static_cast<int>(i)]);
+        wheel_rad_s[i] = command->motor_command.dq[kNumLegJoints + static_cast<int>(i)];
     }
+    wheel_driver_->SendVelocity(wheel_rad_s);
 }
 
 // ============================================================================
@@ -1118,14 +1123,14 @@ void RL_Real_AncnW1::LogStartupSummary()
 
     if (wheel_can_opened_ && wheel_driver_)
     {
-        const auto &wt = wheel_driver_->thresholds();
-        ANCN_INFO("ROBOT") << "轮毂总线: YiyouWheelDriver，模式="
-                           << (wheel_driver_->mode() == YiyouWheelDriver::Mode::kPv ? "pv" : "mit")
+        std::string node_list;
+        for (size_t i = 0; i < wheel_node_ids_.size(); ++i)
+        {
+            node_list += (i ? "," : "") + std::to_string(wheel_node_ids_[i]);
+        }
+        ANCN_INFO("ROBOT") << "轮毂总线: 协议=" << wheel_driver_->ProtocolName()
                            << "，设备数=" << wheel_node_ids_.size()
-                           << "，打包区间 p=[" << wt.p_min << "," << wt.p_max
-                           << "] v=[" << wt.v_min << "," << wt.v_max
-                           << "] t=[" << wt.t_min << "," << wt.t_max << "]"
-                           << "（必须与电机 Pn3 一致！README Q6）";
+                           << "，节点ID=[" << node_list << "]";
     }
     else
     {

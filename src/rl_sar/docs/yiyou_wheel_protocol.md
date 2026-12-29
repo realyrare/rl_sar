@@ -1,5 +1,10 @@
-# 意优轮毂电机 CAN-FD 通信协议 V1.0（收档）
+# 意优轮毂电机 CAN-FD 通信协议 V1.0（旧协议 / 回退收档）
 
+> ⚠️ **当前主用协议已切换**：轮毂现走意优新 **CANopen（CiA301 + DS402 PV）** 协议，
+> 完整文档见 `docs/eyou_rp_canopen_protocol.md`（配置 `base.yaml` 的 `wheel_protocol: "canopen"`）。
+> 本文件记录的是**旧私有协议**（PV float `0x80+N` / MIT 广播 `0x80` / 使能 `0x00` / Pn3 寄存器），
+> 仅作回退（`wheel_protocol: "yiyou_legacy"`）与 Pn3/Pn7 寄存器资料留存，新适配请以新文档为准。
+>
 > 来源：厂商《CAN-FD 关节通信协议方案 V1.0》，修订人刘灼，2026-03-30 初版。
 > **厂商原文 PDF 已收档**：`docs/意优RP系列行星关节CAN-FD通信协议.pdf`（协议原文）、
 > `docs/EYOU-RP关节模组用户手册V2.0-20260608-CN .pdf`（使用手册 V2.0，57 页）。

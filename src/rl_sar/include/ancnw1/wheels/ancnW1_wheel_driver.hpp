@@ -2,10 +2,12 @@
  * Copyright (c) 2024-2025 ancn
  * SPDX-License-Identifier: Apache-2.0
  *
- * ancnW1 意优轮毂电机驱动（YiyouWheelDriver）
+ * ancnW1 意优轮毂电机驱动（YiyouWheelDriver）—— 老协议，保留作回退
  * ----------------------------------------
  * 协议：意优《CAN-FD 关节通信协议方案 V1.0》（2026-03-30，刘灼）
  * 收档：docs/yiyou_wheel_protocol.md
+ * 接口：继承 WheelDriverBase（ancnW1_wheel_driver_base.hpp）；
+ *       通过 base.yaml wheel_protocol="yiyou_legacy" 选用，与新 CANopen 驱动二选一。
  *
  * 与腿关节 P 系列协议（MotorDriver）**不同构**，不能共用：
  *   - PV 速度指令：CAN ID 0x80+N（N=设备 ID），Byte0-3 = float 目标速度
@@ -35,6 +37,7 @@
 #define ANCNW1_WHEEL_DRIVER_HPP
 
 #include "transport/ancnW1_can_interface.hpp"
+#include "wheels/ancnW1_wheel_driver_base.hpp"
 
 #include <array>
 #include <chrono>
@@ -44,7 +47,7 @@
 namespace ancn_w1
 {
 
-class YiyouWheelDriver
+class YiyouWheelDriver : public WheelDriverBase
 {
 public:
     /// 设备 ID 范围（协议 §2：Bit0-6，默认 0x01，范围 0x01~0x08）
@@ -149,9 +152,9 @@ public:
      * @note DLC=8：协议只定义了 Byte0，其余 Byte1-7 预留。
      *       CAN-FD 帧 DLC<8 在部分控制器上有兼容性风险，统一发满 8 字节。
      */
-    bool Enable();
+    bool Enable() override;
     /// 广播失能（Byte0=0x00）
-    bool Disable();
+    bool Disable() override;
 
     /**
      * @brief PV 速度指令（协议 §4.1.2.3：CAN ID 0x80+N，Byte0-3 float 小端）
@@ -189,6 +192,30 @@ public:
     bool GetLatestFeedbackFresh(uint8_t device_id, Feedback *fb,
                                 std::chrono::milliseconds max_age,
                                 std::chrono::milliseconds *age_out = nullptr) const;
+
+    // ===== WheelDriverBase 接口实现（把老协议适配到统一接口）=====
+
+    /// 老协议无上电握手，直接返回 true（总线下层已由 rl_real 打开）
+    bool Init() override { return true; }
+
+    /**
+     * @brief 一次下发 4 轮速度：循环调用 SendPvCommand（0x80+N，逐节点 float）
+     * @param wheel_rad_s 下标 i 的设备 ID = wheel_node_ids_[i]（由上层按 1~4 顺序传入）
+     */
+    bool SendVelocity(const std::array<float, 4> &wheel_rad_s) override;
+
+    /**
+     * @brief 取节点最新反馈并转成统一 WheelFeedback
+     * @param node 设备 ID（1~kMaxDeviceId）
+     * @param fb 统一反馈（q/dq/tau/temp_c/status 由老协议 12 字节帧解析填充）
+     * @param max_age 新鲜度阈值；@param age_out 可选输出年龄
+     */
+    bool GetFeedback(uint8_t node, WheelFeedback *fb,
+                     std::chrono::milliseconds max_age,
+                     std::chrono::milliseconds *age_out = nullptr) override;
+
+    /// 协议名（启动日志用）
+    const char *ProtocolName() const override { return "yiyou_legacy"; }
 
     /// 底层接口（日志/诊断用）
     const CanInterface *can() const { return can_; }

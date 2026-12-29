@@ -219,4 +219,48 @@ bool YiyouWheelDriver::GetLatestFeedbackFresh(uint8_t device_id, Feedback *fb,
     return ParseFeedback(raw.data(), raw.size(), fb);
 }
 
+// ============================================================================
+// WheelDriverBase 接口适配（老协议 → 统一接口）
+// ============================================================================
+
+bool YiyouWheelDriver::SendVelocity(const std::array<float, 4> &wheel_rad_s)
+{
+    if (can_ == nullptr || !can_->IsOpen())
+    {
+        return false;
+    }
+    // 约定：wheel_rad_s[i] → 设备 ID i+1（与 base.yaml wheel_node_ids=[1,2,3,4] 一致）
+    bool ok = true;
+    for (size_t i = 0; i < wheel_rad_s.size(); ++i)
+    {
+        ok &= SendPvCommand(static_cast<uint8_t>(i + 1), wheel_rad_s[i]);
+    }
+    return ok;
+}
+
+bool YiyouWheelDriver::GetFeedback(uint8_t node, WheelFeedback *fb,
+                                   std::chrono::milliseconds max_age,
+                                   std::chrono::milliseconds *age_out)
+{
+    if (fb == nullptr)
+    {
+        return false;
+    }
+    Feedback old{};
+    if (!GetLatestFeedbackFresh(node, &old, max_age, age_out))
+    {
+        return false;
+    }
+    // 老协议 12 字节帧含 q/dq/tau/温度/状态字 → 逐字段映射到统一结构
+    fb->q = old.q;
+    fb->dq = old.dq;
+    fb->tau = old.tau;
+    fb->temp_c = old.mos_temp_c;
+    fb->status = old.status;
+    fb->fault = 0;  // 老协议故障信息编码在 status 位里，无独立故障码
+    fb->enabled = old.Enabled();
+    fb->any_fault = old.AnyLevel2Fault();
+    return true;
+}
+
 }  // namespace ancn_w1

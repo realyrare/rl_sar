@@ -8,20 +8,20 @@
  *
  * 硬件（2026-11-10 架构定型）：
  *   - 12 个智身新创关节电机 → **2 条 CAN-FD**（每条 6 个，恰好一帧 6 槽位，解决 Q2）
- *   - 4 个意优轮毂电机 → **第三路 CAN-FD can2**（意优协议 V1.0，PV 速度模式，
- *     见 docs/yiyou_wheel_protocol.md 与 ancnW1_wheel_driver.hpp）
+ *   - 4 个意优轮毂电机 → **第三路 CAN-FD can2**（新 CANopen DS402 PV 主用，
+ *     见 docs/eyou_rp_canopen_protocol.md 与 ancnW1_canopen_wheel_driver.hpp；
+ *     旧私有协议 yiyou_wheel_protocol.md 保留回退，由 base.yaml wheel_protocol 切换）
  *   - IMU：Hipnuc 超核电子 CH0X0/HI 系列模块，**RS-485** 物理层 + 原生串口协议
  *     （协议见 include/ancnW1_imu_hipnuc.hpp，手册《imu_cum_cn Rev 1.2》）
  *
  * 总线拓扑：
  *   can0 (CAN-FD, 1M/5M) ── 关节 1~6   （policy 0~5， 建议 FL+FR）
  *   can1 (CAN-FD, 1M/5M) ── 关节 7~12  （policy 6~11，建议 HL+HR）
- *   can2 (CAN-FD, 1M/5M) ── 意优轮毂 1~4（policy 12~15，PV 速度模式）
+ *   can2 (CAN-FD, 1M/5M, 采样点0.75) ── 意优轮毂 1~4（policy 12~15，CANopen PV）
  *   /dev/ttyUSB* (RS-485) ── IMU
  *
- * 轮毂实现前待上电核对（README Q6）：
- *   - MIT 广播槽位 ↔ 设备 ID 映射（PV 模式不受影响）
- *   - 主站打包区间须与电机 Pn3 一致（base.yaml wheel_thresholds）
+ * 轮毂上电前待核对（README §6 Q6 / eyou_rp_canopen_protocol.md §7）：
+ *   - 节点 ID 1~4 ↔ FL/FR/HL/HR 映射、7 步握手 SDO 应答、采样点 0.75、状态字 0x6041
  */
 
 #ifndef RL_REAL_ANCNW1_HPP
@@ -34,7 +34,9 @@
 
 #include "transport/ancnW1_can_interface.hpp"
 #include "joints/ancnW1_motor_driver.hpp"
+#include "wheels/ancnW1_wheel_driver_base.hpp"
 #include "wheels/ancnW1_wheel_driver.hpp"
+#include "wheels/ancnW1_canopen_wheel_driver.hpp"
 #include "imu/ancnW1_imu_hipnuc.hpp"
 #include "joints/ancnW1_motor_fsm.hpp"
 #include "diag/ancnW1_blackbox.hpp"
@@ -167,9 +169,9 @@ private:
     MotorDriver driver_;           ///< 电机协议封装（两条总线共用阈值表：ID 1~6 同型号假设）
     std::unique_ptr<AncnW1HipnucImu> imu_;  ///< Hipnuc RS-485 IMU（含接收线程）
 
-    // ===== 轮毂（意优协议，can2，见 ancnW1_wheel_driver.hpp） =====
+    // ===== 轮毂（can2，见 wheel_driver_base.hpp；按 wheel_protocol 二选一）=====
     std::unique_ptr<CanInterface> wheel_can_;      ///< 第三路 CAN-FD（can2）
-    std::unique_ptr<YiyouWheelDriver> wheel_driver_;
+    std::unique_ptr<WheelDriverBase> wheel_driver_;///< 统一驱动接口（canopen / yiyou_legacy）
     bool wheel_can_opened_ = false;                ///< can2 打开成功（失败不阻塞腿关节）
     bool wheel_enabled_ = false;                   ///< 已广播使能
 
