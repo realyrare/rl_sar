@@ -122,7 +122,7 @@ private:
     void ConfigureMotorTypes();
 
     // ===== 兜底安全看门狗（详见 docs/README_ancnW1.md §13） =====
-    /// 每 tick 检查四类崩溃条件：NaN / IMU 失联 / 机身翻倒 / RL 推理心跳丢失
+    /// 每 tick 检查五类崩溃条件：NaN / IMU 失联 / 机身翻倒 / RL 推理心跳丢失 / 轮毂失效
     void CheckSafety();
     /// 进入安全态：置标志、打印原因（之后每 tick 覆盖为阻尼缓降指令）
     void EngageSafety(const std::string &reason);
@@ -174,6 +174,15 @@ private:
     std::unique_ptr<WheelDriverBase> wheel_driver_;///< 统一驱动接口（canopen / yiyou_legacy）
     bool wheel_can_opened_ = false;                ///< can2 打开成功（失败不阻塞腿关节）
     bool wheel_enabled_ = false;                   ///< 已广播使能
+
+    // ===== 轮毂失效监控（与腿 MotorFsm 对等的故障/超时闭环，供 CheckSafety 第 ⑤ 条）=====
+    // 由 GetState 每周期更新、CheckSafety 消费，同在 RobotControl 主线程顺序执行，无需加锁。
+    // 判据（对齐腿侧即时 Fault，不做长去抖）：任一轮 any_fault / 掉使能(非 enabled) /
+    // 反馈连续超时。连续超时计数阈值 = kFeedbackTimeout(20ms)/5ms = 4 周期，
+    // 既覆盖握手后头几个周期 TPDO 未到的启动窗口，又与腿侧 20ms 超时口径一致。
+    std::array<int, 4> wheel_fb_miss_cnt_{};       ///< 各轮连续反馈超时周期数
+    bool wheel_fault_detected_ = false;            ///< 本周期是否检测到任一轮毂失效
+    std::string wheel_fault_reason_;               ///< 失效描述（节点/故障码/超时，供安全态日志）
 
     /// 缓存 base.yaml 的 leg_motor_map（policy 0~11 → {总线索引, 电机 ID}）。
     /// 构造时读一次：GetState/SetCommand 都在 200Hz 热路径上，不能每 tick 解析 YAML。

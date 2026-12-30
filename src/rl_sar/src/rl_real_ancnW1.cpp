@@ -27,6 +27,7 @@
 #include <cstring>    // std::memcpy（IMU 缓存拷贝）
 #include <iomanip>    // std::fixed / std::setprecision（统计输出对齐）
 #include <iostream>
+#include <sstream>    // std::ostringstream（轮毂故障原因十六进制格式化）
 #include <thread>
 
 #include <unistd.h>  // sleep()（主线程退出等待）
@@ -35,6 +36,13 @@
 
 namespace ancn_w1
 {
+
+namespace
+{
+/// 轮毂连续反馈超时判定阈值：控制周期 5ms(200Hz) × 4 = 20ms，
+/// 与 MotorFsm::kFeedbackTimeout(20ms) 对齐，同时覆盖握手后头几个周期 TPDO 未到的窗口。
+constexpr int kWheelFbMissLimit = 4;
+}  // namespace
 
 // ============================================================================
 // 构造 / 析构
@@ -683,12 +691,19 @@ void RL_Real_AncnW1::GetState(RobotState<float> *state)
     }
 
     // ------------------------------------------------------------------
-    // 步骤 3：4 个轮毂反馈（意优协议，can2，policy 12~15）
-    //         应答 12 字节（协议 §4.1.3），CAN ID = 设备 ID，
-    //         复用 CanInterface 接收线程与新鲜度判定（与腿同一套机制）。
+    // 步骤 3：4 个轮毂反馈（can2，policy 12~15，按 wheel_protocol 走新/老驱动）
     //         取不到新鲜反馈时保留上一拍值，不写 0（避免观测跳变）。
     // ------------------------------------------------------------------
-    if (wheel_can_opened_ && wheel_driver_ != nullptr)
+    // 轮毂失效监控（供 CheckSafety 第 ⑤ 条）：
+    //   仅轮毂已使能时监控（握手/启动阶段不判，避免误触发）。判据对齐腿侧即时 Fault：
+    //   ① any_fault（新协议 0x603F/DS402 Fault，老协议 Level2 故障位）
+    //   ② 掉使能（!enabled，新协议 0x6041 非 Operation enabled / 老协议 bit0=0）
+    //   ③ 反馈连续超时 kWheelFbMissLimit 个周期（20ms，对齐 MotorFsm::kFeedbackTimeout）
+    // 任一轮命中即置 wheel_fault_detected_，由 CheckSafety 触发整机阻尼缓降，
+    // 避免单轮失效后其余三轮继续推着机身跛行带翻。
+    wheel_fault_detected_ = false;
+    wheel_fault_reason_.clear();
+    if (wheel_can_opened_ && wheel_enabled_ && wheel_driver_ != nullptr)
     {
         for (size_t i = 0; i < wheel_node_ids_.size() && i < 4; ++i)
         {
@@ -704,12 +719,32 @@ void RL_Real_AncnW1::GetState(RobotState<float> *state)
             if (wheel_driver_->GetFeedback(
                     static_cast<uint8_t>(dev), &fb, MotorFsm::kFeedbackTimeout, &age))
             {
+                wheel_fb_miss_cnt_[i] = 0;  // 反馈新鲜，清零超时计数
                 state->motor_state.q[policy_idx]       = fb.q;     // rad（新协议恒 0）
                 state->motor_state.dq[policy_idx]      = fb.dq;    // rad/s
                 state->motor_state.tau_est[policy_idx] = fb.tau;   // N·m（新协议恒 0）
                 // motor_status_ / motor_age_ms_ 只覆盖 12 个腿关节（数组大小
                 // kNumLegJoints），轮子的 16bit 故障字如需进黑匣子，
                 // 先扩列（黑匣子 160 列定义联动），勿直接下标 12~15 写入。
+
+                // 故障码优先于掉使能报出（掉使能常是故障的结果，故障码信息更具体）
+                if (fb.any_fault || !fb.enabled)
+                {
+                    std::ostringstream oss;
+                    oss << "轮毂节点 " << dev
+                        << (fb.any_fault ? " 故障（0x603F=" : " 掉使能（status=0x")
+                        << std::hex << (fb.any_fault ? fb.fault : fb.status) << std::dec
+                        << "，status=0x" << std::hex << fb.status << std::dec << "）";
+                    wheel_fault_detected_ = true;
+                    wheel_fault_reason_ = oss.str();
+                }
+            }
+            else if (++wheel_fb_miss_cnt_[i] >= kWheelFbMissLimit)
+            {
+                // 反馈超时（驱动层已按 20ms 判新鲜度；连续 4 周期 = 20ms 确认掉线）
+                wheel_fault_detected_ = true;
+                wheel_fault_reason_ = "轮毂节点 " + std::to_string(dev) +
+                    " 反馈超时（连续 " + std::to_string(wheel_fb_miss_cnt_[i]) + " 周期）";
             }
         }
     }
@@ -1308,6 +1343,16 @@ void RL_Real_AncnW1::CheckSafety()
                 return;
             }
         }
+    }
+
+    // ---- ⑤ 轮毂失效（任一轮故障 / 掉使能 / 反馈超时）----
+    // 与腿侧 MotorFsm 的 Fault 语义一致：单轮失效后其余三轮继续推着机身会跛行带翻，
+    // 故整机进阻尼缓降（其余腿 -kd·dq、其余轮 dq=0）；故障轮本身已自保护停机，
+    // 真正要停的是其余健康轮腿。判据由 GetState 缓存（见该函数注释），按 5 解除。
+    if (wheel_fault_detected_)
+    {
+        EngageSafety(wheel_fault_reason_);
+        return;
     }
 }
 
