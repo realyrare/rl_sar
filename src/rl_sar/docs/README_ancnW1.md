@@ -841,7 +841,8 @@ C# 不调用时应当完全无感，真正要防的是"连上之后上位机崩�
 
 1. `EngageSafety()` 打印 `⚠ SAFETY ENGAGED: <原因>`（一次性）；
 2. 此后每 200Hz tick，`OverwriteToDampingCommand()` 在 `SetCommand` 之前覆盖指令：
-   - 腿：kp=0、tau = -fixed_kd·dq（base.yaml 的 fixed_kd=2.0，dq=5rad/s → 10N·m 合理）
+   - 腿：kp=0、tau = -fixed_kd·dq（base.yaml 的 fixed_kd=20/20/6，dq=5rad/s → 100N·m，
+     逼近 torque_limits=110，上板前需实测确认缓降不冲击关节，见 §12 变更记录与 version.yaml）
    - 轮：速度指令归零（电机内部速度环刹车）
    - 每 2s 打印一次 `[ancnW1] SAFETY damping descent active — press 5 to release`
 3. **恢复**：按键盘 `5`（空闲键位，不与 0/1/2/3/4/9 状态键冲突）解除安全态，
