@@ -336,9 +336,9 @@ bool CanOpenWheelDriver::StepSetPvMode()
 bool CanOpenWheelDriver::StepEnableSequence()
 {
     // 步骤 6：DS402 使能状态机 0x6040 = 0x06(Shutdown) → 0x07(Switch On) → 0x0F(Enable Operation)
-    //         每步等 4 节点应答（文档 §7），再间隔 300ms（≥150ms）
+    //         每步等 4 节点应答（文档 §7），再间隔 300ms（≥150ms）；
+    //         任一步失败立即中止，不继续发后续状态（与 Init "失败即停"一致）
     static const uint8_t kSteps[3] = {0x06, 0x07, 0x0F};
-    bool ok = true;
     for (uint8_t ctrl : kSteps)
     {
         std::vector<std::pair<uint8_t, std::array<uint8_t, 8>>> subs;
@@ -346,10 +346,13 @@ bool CanOpenWheelDriver::StepEnableSequence()
         {
             subs.emplace_back(node_ids_[i], SdoWrite1(0x6040, 0x00, ctrl));
         }
-        ok &= SendBroadcastAndWait(subs, "PV使能");
+        if (!SendBroadcastAndWait(subs, "PV使能"))
+        {
+            return false;
+        }
         std::this_thread::sleep_for(std::chrono::milliseconds(300));
     }
-    return ok;
+    return true;
 }
 
 bool CanOpenWheelDriver::Init()

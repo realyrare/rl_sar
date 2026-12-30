@@ -378,9 +378,13 @@ void CanInterface::ReceiveLoop()
             continue;
         }
 
-        // 原始帧回调（新协议 TPDO 解析）：在老协议的"12 字节 + ID 1~16"过滤之前调用，
+        // 原始帧回调（新协议 TPDO/SDO 应答解析）：在老协议的"12 字节 + ID 1~16"过滤之前调用，
         // 让 CANopen 多路变长帧（0x180/280/380/480+N，4/2/2/4 字节）也能被驱动解析。
         // can_id 去掉 EFF/RTR 标志，仅保留纯 ID 位；回调在锁外执行，避免阻塞 setter。
+        // 一旦注册了原始帧回调，本总线的帧已由驱动自行接管解析，下面老协议的
+        // "12 字节 + ID 1~16"过滤不再适用 —— 否则新协议每周期 8 帧（4 路 TPDO +
+        // 4 条 0x60FF 写应答）全被判为异常帧，error_count_ 以 ~1600 次/秒飙升，
+        // 淹没真正的总线错误。故回调存在时 continue 跳过老协议过滤。
         {
             std::function<void(uint32_t, const uint8_t *, size_t)> cb;
             {
@@ -390,6 +394,8 @@ void CanInterface::ReceiveLoop()
             if (cb)
             {
                 cb(frame.can_id & CAN_EFF_MASK, frame.data, frame.len);
+                rx_count_.fetch_add(1);
+                continue;  // 已由原始帧回调接管，跳过老协议 12 字节/ID 过滤与错误计数
             }
         }
 
