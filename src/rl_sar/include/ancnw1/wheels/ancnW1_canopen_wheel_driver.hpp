@@ -44,6 +44,7 @@
 #include "wheels/ancnW1_wheel_driver_base.hpp"
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstdint>
@@ -76,7 +77,8 @@ public:
      * @param v_max 速度钳位上限（rad/s），来自 base.yaml wheel_v_max（默认 60）
      */
     CanOpenWheelDriver(CanInterface *can, const std::vector<int> &node_ids, float v_max = 60.0f);
-    ~CanOpenWheelDriver() override = default;
+    /// 析构时注销原始帧回调，避免接收线程持有已析构对象的 this（悬垂）
+    ~CanOpenWheelDriver() override;
 
     CanOpenWheelDriver(const CanOpenWheelDriver &) = delete;
     CanOpenWheelDriver &operator=(const CanOpenWheelDriver &) = delete;
@@ -232,8 +234,10 @@ private:
     std::array<NodeSlots, 5> slots_{};
     mutable std::array<std::mutex, 5> slot_mtx_{};
 
-    /// SDO 应答缓存（握手期由 OnRawFrame 接收线程收集，主线程 WaitSdoResponses 消费）
+    /// SDO 应答缓存（仅握手期由 OnRawFrame 收集；运行期不收集，避免每周期 0x60FF
+    /// 的应答无限堆积导致 OOM）。由 SendBroadcastAndWait 在每步发帧前置 true、等完置 false。
     std::vector<SdoResponse> sdo_responses_;
+    std::atomic<bool> collecting_sdo_{false};  ///< 是否处于握手应答收集窗口
     std::mutex sdo_resp_mtx_;
     std::condition_variable sdo_resp_cv_;
 };

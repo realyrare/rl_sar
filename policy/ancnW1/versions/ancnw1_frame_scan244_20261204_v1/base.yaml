@@ -134,6 +134,8 @@ ancnW1:
   #   收档于 src/rl_sar/docs/yiyou_wheel_protocol.md）：MIT 广播 0x80 / PV 单节点
   #   0x80+N / 使能 0x00 / 寄存器走 29bit 扩展帧。与腿的 P 系列协议**不同构**，
   #   单独实现 YiyouWheelDriver（MIT 线性映射数学可复用）。
+  #   本版本轮毂固件为旧私有协议，显式锁定回退驱动（否则代码默认 "canopen" 会握手超时）。
+  wheel_protocol: "yiyou_legacy"  # 旧骨架用旧私有协议；新 CANopen 协议见 eyou_rp_canopen_protocol.md
   wheel_can_if: "can2"          # 轮毂总线的 Linux 接口名（第三路 CAN-FD）
   wheel_node_ids: [1, 2, 3, 4]  # 4 个轮毂的设备 ID（意优协议 Device ID，0x01~0x08）
   # 主站打包区间（rl_real 读取；必须与电机内 Pn3 寄存器一致！）。

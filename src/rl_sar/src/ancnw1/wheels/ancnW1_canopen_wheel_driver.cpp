@@ -35,6 +35,15 @@ CanOpenWheelDriver::CanOpenWheelDriver(CanInterface *can,
     }
 }
 
+CanOpenWheelDriver::~CanOpenWheelDriver()
+{
+    // 注销原始帧回调：接收线程可能仍持有本对象的 lambda，先清空再让对象销毁
+    if (can_ != nullptr)
+    {
+        can_->SetRawFrameCallback(nullptr);
+    }
+}
+
 int32_t CanOpenWheelDriver::VelocityRadToPlus(float rad_s) const
 {
     // 先钳位到 ±v_max（安全线：错倍率时挡住全速飞转），再换算 plus/s
@@ -192,23 +201,27 @@ bool CanOpenWheelDriver::SendBroadcastAndWait(
     const std::vector<std::pair<uint8_t, std::array<uint8_t, 8>>> &subs,
     const char *step_name, int timeout_ms)
 {
-    // 发帧前清空应答缓存，避免上一步的残留应答被误算成本步成功
+    // 发帧前清空应答缓存并打开收集窗口，避免上一步残留应答被误算成本步成功；
+    // 仅握手期打开窗口，运行期 SendVelocity 的 0x60FF 应答不会被收集（防 OOM）
     {
         std::lock_guard<std::mutex> lock(sdo_resp_mtx_);
         sdo_responses_.clear();
     }
+    collecting_sdo_.store(true);
     if (!SendBroadcast(subs))
     {
+        collecting_sdo_.store(false);
         ANCN_WARN("WHEEL") << "CANopen " << step_name << " 广播帧发送失败" << std::endl;
         return false;
     }
     // 每条 SDO 期望对应一个 0x580+N 应答（文档 §4.1/§7）
-    if (!WaitSdoResponses(subs.size(), timeout_ms))
+    const bool ok = WaitSdoResponses(subs.size(), timeout_ms);
+    collecting_sdo_.store(false);
+    if (!ok)
     {
         ANCN_WARN("WHEEL") << "CANopen " << step_name << " 应答校验失败" << std::endl;
-        return false;
     }
-    return true;
+    return ok;
 }
 
 // ============================================================================
@@ -410,21 +423,25 @@ void CanOpenWheelDriver::OnRawFrame(uint32_t can_id, const uint8_t *data, size_t
 {
     // SDO 应答帧 0x580+N（文档 §4.1/§7）：
     //   数据 [0] = 0x60 写入成功 / 0x80 Abort，[1..2] = index 小端，[3] = sub
-    //   由 WaitSdoResponses 消费，用于握手逐步校验
-    if ((can_id & 0x07F0u) == 0x0580u && len >= 4)
+    //   仅握手期（collecting_sdo_=true）收集；运行期 0x60FF 每周期都有应答，
+    //   若照收会以 800 条/秒无限堆积 → OOM，故运行期直接丢弃
+    if ((can_id & 0x07F0u) == 0x0580u)
     {
-        SdoResponse r;
-        r.node = static_cast<uint8_t>(can_id & 0x0Fu);
-        r.cmd = data[0];
-        r.index = static_cast<uint16_t>(data[1] | (static_cast<uint16_t>(data[2]) << 8));
-        r.sub = data[3];
-        r.abort = (r.cmd == 0x80u);
+        if (collecting_sdo_.load() && len >= 4)
         {
-            std::lock_guard<std::mutex> lock(sdo_resp_mtx_);
-            sdo_responses_.push_back(r);
+            SdoResponse r;
+            r.node = static_cast<uint8_t>(can_id & 0x0Fu);
+            r.cmd = data[0];
+            r.index = static_cast<uint16_t>(data[1] | (static_cast<uint16_t>(data[2]) << 8));
+            r.sub = data[3];
+            r.abort = (r.cmd == 0x80u);
+            {
+                std::lock_guard<std::mutex> lock(sdo_resp_mtx_);
+                sdo_responses_.push_back(r);
+            }
+            sdo_resp_cv_.notify_all();
         }
-        sdo_resp_cv_.notify_all();
-        return;
+        return;  // 无论是否收集，SDO 应答都不进入下方 TPDO 解析
     }
 
     // 4 路 TPDO 按 (id & 0x00F0)==0x80 解析（文档 §9）：
