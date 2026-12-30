@@ -530,9 +530,10 @@ bool CanOpenWheelDriver::GetFeedback(uint8_t node, WheelFeedback *fb,
     fb->status = s.status;
     fb->fault = s.fault;
 
-    // DS402 状态字 0x6041 按 0x004F 掩码判定（文档 §9 样例 0x0231 = 就绪/未使能/无故障）：
-    //   0x0027 = Operation enabled；0x000F = Fault
-    const uint16_t sw = s.status & 0x004Fu;
+    // DS402 状态字 0x6041 按 0x006F 掩码判定（含 bit5 Quick stop；
+    //   0x004F 会漏掉 bit5，导致 Operation enabled 0x0027 被掩成 0x0007 永远判不出使能）：
+    //   0x0027 = Operation enabled；0x000F = Fault；0x0231 & 0x006F = 0x0021 = 就绪/未使能/无故障
+    const uint16_t sw = s.status & 0x006Fu;
     fb->enabled = (sw == 0x0027u);
     fb->any_fault = (sw == 0x000Fu) || (s.fault != 0);
     return true;

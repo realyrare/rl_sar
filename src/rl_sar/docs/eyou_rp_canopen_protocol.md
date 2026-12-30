@@ -28,7 +28,7 @@
 | **plus/s** | 电机编码器脉冲每秒。`524288 plus = 1 转`（2^19）。换算：`rpm = plus ÷ 524288 × 60`，`rad/s = plus × 2π ÷ 524288`。示例 `417333 plus/s ≈ 47.77 rpm ≈ 5.00 rad/s`。 |
 | **CRC16-CCITT** | 广播帧末尾 2 字节校验码，初值 `0xFFFF`、多项式 `0x1021`。意优私有广播帧要求带它，改帧内容必须重算。 |
 | **Boot-up** | 节点上电后主动发 `0x700+N [1] 00` 表示自己上线。主站不主动要，但可用它确认节点在线。 |
-| **状态字 0x6041** | DS402 状态寄存器，按 `0x004F` 掩码判状态：`0x0027`=使能运行、`0x000F`=故障。文档样例 `0x0231`=就绪/未使能/无故障。 |
+| **状态字 0x6041** | DS402 状态寄存器，按 `0x006F` 掩码判状态（含 bit5 Quick stop）：`0x0027`=使能运行、`0x000F`=故障。文档样例 `0x0231 & 0x006F = 0x0021`=就绪/未使能/无故障。 |
 
 ---
 
@@ -258,7 +258,7 @@ CANopen 的 SDO 是"一问一答"：主站发 `0x600+N` 写配置，节点回 `0
 
 ## 5. 故障与安全判定
 
-- **状态字 `0x6041`**：按 `0x004F` 掩码判，`0x0027`=Operation enabled（使能运行），`0x000F`=Fault（故障）。样例 `0x0231 & 0x004F = 0x0001` → 就绪/未使能/无故障。
+- **状态字 `0x6041`**：按 `0x006F` 掩码判（含 bit5 Quick stop），`0x0027`=Operation enabled（使能运行），`0x000F`=Fault（故障）。样例 `0x0231 & 0x006F = 0x0021` → 就绪/未使能/无故障。
 - **故障码 `0x603F`**：`0x0000`=无故障，非 0 为具体故障码。
 - **温度 `0x2779`**：单位 ℃（如 `0x1B`=27℃），超温需停机排查。
 - **代码里的 `WheelFeedback`**：新协议只上报 `dq`（速度）、`status`（0x6041）、`fault`（0x603F）、`temp_c`（0x2779）；**位置 `q` 与力矩 `tau` 新协议不报，恒为 0**（PV 速度模式不需要）。
@@ -268,8 +268,8 @@ CANopen 的 SDO 是"一问一答"：主站发 `0x600+N` 写配置，节点回 `0
 轮毂反馈不只是进观测，还参与整机兜底安全（与腿侧 `MotorFsm` 的 Fault 语义对齐，见 `README_ancnW1.md` §13.2）：
 
 - **失效判据**（`rl_real_ancnW1.cpp::GetState` 每周期缓存，仅 `wheel_enabled_` 后监控）：
-  - `any_fault`：`0x603F != 0`，或 `0x6041 & 0x004F == 0x000F`（DS402 Fault）→ **立即触发**；
-  - 掉使能：`!enabled`（`0x6041 & 0x004F != 0x0027`）→ **立即触发**（掉使能意味着轮子不再响应速度指令、自由滚转）；
+  - `any_fault`：`0x603F != 0`，或 `0x6041 & 0x006F == 0x000F`（DS402 Fault）→ **立即触发**；
+  - 掉使能：`!enabled`（`0x6041 & 0x006F != 0x0027`）→ **立即触发**（掉使能意味着轮子不再响应速度指令、自由滚转）；
   - 反馈超时：速度路 `0x180+N` 连续 4 个周期（20ms，对齐 `MotorFsm::kFeedbackTimeout`）无新鲜反馈 → **触发**（覆盖握手后头几个周期 TPDO 未到的窗口，不误报）。
 - **动作**：复用 `EngageSafety()` 整机阻尼缓降（其余腿 `-kd·dq`、其余轮 `dq=0`），日志带故障节点与 `0x603F`。单轮失效靠电机自保护停机，系统侧停的是其余健康轮腿，避免三轮跛行带翻整机。
 - **解除**：按 5；若故障未排除，下一周期会再次触发。
@@ -338,7 +338,7 @@ PY
 | 1~6 步握手 + SDO 应答监听 | 同上 `Init()` / `StepNmtPreOperational` ~ `StepEnableSequence` / `WaitSdoResponses` |
 | 速度下发 + 0x080 触发 | 同上 `SendVelocity` / `SendBroadcastAndWait` / `SendTrigger` |
 | 4 路 TPDO 解析 | 同上 `OnRawFrame` |
-| 状态字/故障判定 | 同上 `GetFeedback`（DS402 `0x004F` 掩码） |
+| 状态字/故障判定 | 同上 `GetFeedback`（DS402 `0x006F` 掩码） |
 | 扩展帧 BRS 发送 / 原始帧回调 | `src/ancnw1/transport/ancnW1_can_interface.cpp` `Send(eff,brs)` / `SetRawFrameCallback` |
 | 统一驱动接口 | `include/ancnw1/wheels/ancnW1_wheel_driver_base.hpp` `WheelDriverBase` / `WheelFeedback` |
 | 配置开关 | `base.yaml` `wheel_protocol: "canopen"`（回退改 `"yiyou_legacy"`） |
