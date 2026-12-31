@@ -963,10 +963,7 @@ void RL_Real_AncnW1::RobotControl()
     //    把目标指令写入 this->robot_command
     this->StateController(&this->robot_state, &this->robot_command);
 
-    // 5. 清输入
-    this->control.ClearInput();
-
-    // 6. 故障保护：任一总线 Fault 就不发运行指令（两半都停，避免拧麻花）
+    // 5. 故障保护：任一总线 Fault 就不发运行指令（两半都停，避免拧麻花）
     for (int bus = 0; bus < kJointBusCount; ++bus)
     {
         if (motor_fsm_[bus] && motor_fsm_[bus]->State() == MotorFsmState::Fault)
@@ -988,14 +985,20 @@ void RL_Real_AncnW1::RobotControl()
         }
     }
 
-    // 7. 兜底安全看门狗：策略/传感器崩溃时把指令覆盖为"阻尼缓降"。
+    // 6. 兜底安全看门狗：策略/传感器崩溃时把指令覆盖为"阻尼缓降"。
     //    绝不能用"直接失能"兜底 —— 失能=关节零力矩，机身自由落体砸地，
     //    对自身和地面都是硬冲击。阻尼缓降 = tau = -kd·dq，机器人柔性瘫下。
+    //    ⚠ CheckSafety 里用 Num5 解除安全态，必须排在 ClearInput() 之前：
+    //      否则 current_keyboard 已被清回 last_keyboard，Num5 永远读不到，
+    //      表现就是"按 5 无反应"（FSM 按键在第 4 步读，不受影响）。
     this->CheckSafety();
     if (this->safety_engaged_)
     {
         this->OverwriteToDampingCommand();
     }
+
+    // 7. 清输入：所有按键消费者（FSM 状态键 + CheckSafety 的 Num5）都读过后再清
+    this->control.ClearInput();
 
     // 8. 发送指令到电机（按 leg/wheel 分流后打包 3 帧 CAN-FD）
     this->SetCommand(&this->robot_command);
