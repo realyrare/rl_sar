@@ -18,6 +18,7 @@
 
 #include <iostream>
 #include <algorithm>
+#include <string>
 
 namespace ancn_w1
 {
@@ -285,7 +286,36 @@ void MotorFsm::Tick()
                 continue;  // 未使能阶段不追究：此时电机尚未出力，无摔机风险
             }
 
-            // 区分"从未收到过"（ID 配错 / 未接线 / 未上电）与"运行中掉线"
+            // 收集本总线上**所有**同时超时的电机：控制线程被长任务卡住（如黑匣子
+            // 同步导出）时，全部电机反馈年龄会一起越过阈值，若只报遍历到的第一个，
+            // 会误导成"单电机故障"。这里把全部超时电机一并列出，便于区分
+            // "单路掉线"与"总线级/控制线程卡顿"。
+            // 首因仍记遍历到的第一个（LastFault 语义与黑匣子文件名保持兼容）。
+            std::string timed_out;
+            int timeout_count = 0;
+            bool any_never = false;
+            for (size_t k = i; k < motor_count_; ++k)
+            {
+                const uint8_t m = motor_ids_[k];
+                std::array<uint8_t, CanInterface::kFeedbackLen> probe{};
+                if (can_->GetLatestFeedbackFresh(m, &probe, feedback_timeout))
+                {
+                    continue;
+                }
+                const auto a = can_->FeedbackAge(m);
+                ++timeout_count;
+                if (!timed_out.empty()) timed_out += ", ";
+                timed_out += std::to_string(static_cast<int>(m));
+                if (a == std::chrono::milliseconds::max())
+                {
+                    timed_out += "(从未收到)";
+                    any_never = true;
+                }
+                else
+                {
+                    timed_out += "(" + std::to_string(a.count()) + "ms)";
+                }
+            }
             const auto age = can_->FeedbackAge(mid);
             RecordFault(mid, MotorFault::CommTimeout);
             state_ = MotorFsmState::Fault;
@@ -294,16 +324,18 @@ void MotorFsm::Tick()
                 // 从未收到过：ID 配错 / 未接线 / 未上电
                 // 最常见的原因：电机仍是出厂 CANID = 0x03，6 个电机全挤在同一个
                 // ID 上，只有被当成 slot 3 的那个"看起来活着"，其余永远收不到反馈。
-                ANCN_ERROR("FSM") << "电机 " << static_cast<int>(mid)
-                                  << " 从未收到反馈 → 故障"
-                                  << "（很可能 CANID 仍为出厂值 0x03: 请先逐个电机改设为 1~6）";
+                ANCN_ERROR("FSM") << "总线 " << static_cast<int>(bus_)
+                                  << " 超时电机 [" << timed_out << "]（阈值 "
+                                  << feedback_timeout.count() << "ms）→ 故障"
+                                  << (any_never ? "（含从未收到反馈，很可能 CANID 仍为出厂值 0x03）" : "")
+                                  << (timeout_count > 1 ? "（多电机同时超时，疑似总线级/控制线程卡顿，非单电机故障）" : "");
             }
             else
             {
-                // 运行中掉线：线松 / 总线断 / 电机保护性失能后停止发帧
-                ANCN_ERROR("FSM") << "电机 " << static_cast<int>(mid) << " 反馈超时 "
-                                  << age.count() << "ms（阈值 "
-                                  << feedback_timeout.count() << "ms）→ 故障";
+                ANCN_ERROR("FSM") << "总线 " << static_cast<int>(bus_)
+                                  << " 超时电机 [" << timed_out << "]（阈值 "
+                                  << feedback_timeout.count() << "ms）→ 故障"
+                                  << (timeout_count > 1 ? "（多电机同时超时，疑似总线级/控制线程卡顿，非单电机故障）" : "");
             }
             return;
         }

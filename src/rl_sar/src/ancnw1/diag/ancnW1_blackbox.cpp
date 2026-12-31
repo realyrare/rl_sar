@@ -271,8 +271,18 @@ void Blackbox::Tick(int64_t now_ms)
 
 void Blackbox::Flush(const std::string &reason)
 {
+    // 退出路径：无论是否新导出，都要等后台写盘线程结束，
+    // 保证其日志早于 RL_Real_AncnW1 析构里的 Logger::Close()。
+    auto wait_writer = [this]() {
+        if (writer_.joinable())
+        {
+            writer_.join();
+        }
+    };
+
     if (!inited_ || count_ == 0)
     {
+        wait_writer();
         return;
     }
 
@@ -284,6 +294,7 @@ void Blackbox::Flush(const std::string &reason)
     {
         ANCN_INFO("BB") << "跳过导出（" << count_ << " 帧 < " << (cap_ / 2)
                         << "），仅保留上一次导出";
+        wait_writer();
         return;
     }
 
@@ -292,28 +303,35 @@ void Blackbox::Flush(const std::string &reason)
         reason_ = reason;
     }
     Dump();
+    wait_writer();
+}
+
+Blackbox::~Blackbox()
+{
+    // 等待后台写盘线程完成，避免对象析构/进程退出时丢数据或访问失效栈
+    if (writer_.joinable())
+    {
+        writer_.join();
+    }
 }
 
 /**
- * @brief 把环形缓冲导出成 CSV
+ * @brief 后台线程：把按时间排好序的快照写成 CSV
  *
- * @note 无锁（见头文件说明）：只在控制线程调用。
- * @note 导出后清空缓冲：下一次故障录制的是**新**的 15s，不会混入上一次。
- * @note 即使写失败也不抛异常：此时机器人已在故障流程里，
- *       日志问题绝不能升级成二次故障。
+ * 纯函数式入口：只接收本线程独占的 snapshot / path / trigger_ms，
+ * 不访问 Blackbox 的任何成员，因此与运行中的控制线程完全无共享、无需加锁。
+ * 即使写失败也不抛异常：此时机器人已在故障流程里，
+ * 日志问题绝不能升级成二次故障。
  */
-void Blackbox::Dump()
+void Blackbox::WriteCsvToFile(std::vector<BlackboxFrame> snapshot,
+                              int64_t trigger_ms,
+                              const std::string &path)
 {
-    const std::string reason = reason_.empty() ? "manual" : reason_;
-    const std::string path =
-        dir_ + "/blackbox_" + FileStamp() + "_" + SanitizeReason(reason) + ".csv";
-
     std::FILE *fp = std::fopen(path.c_str(), "w");
     if (fp == nullptr)
     {
         ANCN_ERROR("BB") << "无法打开导出文件 '" << path << "' — 数据丢失（"
-                         << count_ << " 帧）";
-        pending_ = false;
+                         << snapshot.size() << " 帧）";
         return;
     }
 
@@ -322,16 +340,51 @@ void Blackbox::Dump()
     const std::string header = BuildHeader();
     std::fprintf(fp, "%s\n", header.c_str());
 
-    // 环形遍历：满了从 head_（最老）开始绕一圈；没满就从 0 顺序读
-    const size_t n = count_;
-    for (size_t i = 0; i < n; ++i)
+    for (const BlackboxFrame &f : snapshot)
     {
-        const size_t idx = (count_ < cap_) ? i : ((head_ + i) % cap_);
-        WriteRow(fp, ring_[idx], trigger_ms_);
+        WriteRow(fp, f, trigger_ms);
     }
 
     std::fclose(fp);
+    ANCN_INFO("BB") << "已导出 " << snapshot.size() << " 帧 → " << path;
+}
 
+/**
+ * @brief 把环形缓冲导出成 CSV（控制线程侧只做 O(1) 快照 + 派发）
+ *
+ * @note 无锁（见头文件说明）：只在控制线程调用。
+ * @note 关键取舍：过去本函数直接在控制线程同步写 1.5MB CSV，耗时 ~28ms，
+ *       期间 MotorFsm::Tick() 无法运行，故障后所有电机反馈年龄一起涨过 20ms，
+ *       被误判为 CommTimeout 且只记录遍历到的第一个电机（真实案例 2026-12-31）。
+ *       现在控制线程只把环形缓冲按时间顺序拷进一个局部 vector（纯内存拷贝，
+ *       约亚毫秒级、无磁盘 IO），随后立即复位缓冲并派发后台线程写盘。
+ * @note 导出后清空缓冲：下一次故障录制的是**新**的 15s，不会混入上一次。
+ */
+void Blackbox::Dump()
+{
+    // 若上一次后台导出还没结束，先等它写完（正常 5s 间隔内早已完成）
+    if (writer_.joinable())
+    {
+        writer_.join();
+    }
+
+    const std::string reason = reason_.empty() ? "manual" : reason_;
+    const std::string path =
+        dir_ + "/blackbox_" + FileStamp() + "_" + SanitizeReason(reason) + ".csv";
+
+    // 控制线程侧：按时间顺序做快照（环形遍历：满了从 head_ 最老帧绕一圈，
+    // 没满就从 0 顺序读），纯内存拷贝，不做任何磁盘 IO
+    const size_t n = count_;
+    std::vector<BlackboxFrame> snapshot;
+    snapshot.reserve(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+        const size_t idx = (count_ < cap_) ? i : ((head_ + i) % cap_);
+        snapshot.push_back(ring_[idx]);
+    }
+    const int64_t trig = trigger_ms_;
+
+    // 立即复位，让控制线程马上可以继续采集下一次故障
     last_path_ = path;
     pending_ = false;
     trigger_ms_ = 0;
@@ -340,7 +393,9 @@ void Blackbox::Dump()
     count_ = 0;
     last_push_ms_ = -1;
 
-    ANCN_INFO("BB") << "已导出 " << n << " 帧 → " << path;
+    // 写盘交给后台线程，控制线程立刻返回
+    writer_ = std::thread(&Blackbox::WriteCsvToFile,
+                          std::move(snapshot), trig, path);
 }
 
 }  // namespace ancn_w1

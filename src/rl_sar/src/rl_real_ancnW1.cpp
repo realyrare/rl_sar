@@ -1220,6 +1220,39 @@ void RL_Real_AncnW1::LogPeriodicStats(int64_t now_ms)
                            << " 状态机=" << MotorFsm::StateName(st);
     }
 
+    // 轮毂总线（can2）单独一行：收发计数/错误取 raw socket，反馈年龄取驱动层
+    // GetFeedback 的 age_out（CANopen TPDO 走原始帧回调，不写 CanInterface 的
+    // feedbacks_ 槽，故不能用 FeedbackAge()）；5s 打印一次，对 200Hz 控制环无影响。
+    if (wheel_can_)
+    {
+        uint32_t wheel_age_max = 0;
+        if (wheel_can_opened_ && wheel_driver_ != nullptr)
+        {
+            for (size_t i = 0; i < wheel_node_ids_.size() && i < 4; ++i)
+            {
+                const int dev = wheel_node_ids_[i];
+                if (dev < 1 || dev > YiyouWheelDriver::kMaxDeviceId) continue;
+                std::chrono::milliseconds age{0};
+                WheelFeedback fb;
+                wheel_driver_->GetFeedback(static_cast<uint8_t>(dev), &fb,
+                                           MotorFsm::kFeedbackTimeout, &age);
+                const uint32_t a = (age == std::chrono::milliseconds::max())
+                                       ? 65535u : static_cast<uint32_t>(age.count());
+                wheel_age_max = std::max(wheel_age_max, a);
+            }
+        }
+        else
+        {
+            wheel_age_max = 65535u;  // 轮毂未使能/未打开，明确标出来
+        }
+        ANCN_INFO("STATS") << "bus2(" << wheel_can_->Ifname() << ")"
+                           << " 发送=" << wheel_can_->TxCount()
+                           << " 接收=" << wheel_can_->RxCount()
+                           << " 错误=" << wheel_can_->ErrorCount()
+                           << " 最大反馈年龄=" << wheel_age_max << "ms"
+                           << " 协议=" << (wheel_driver_ ? wheel_driver_->ProtocolName() : "未启用");
+    }
+
     // 一行汇总：真实控制频率、周期抖动、IMU、安全态、黑匣子
     ANCN_INFO("STATS") << std::fixed << std::setprecision(2)
                        << "控制频率 " << (static_cast<double>(n) / window_s) << "Hz"

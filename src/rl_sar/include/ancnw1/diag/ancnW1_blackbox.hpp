@@ -24,6 +24,7 @@
 
 #include <cstdint>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace ancn_w1
@@ -64,12 +65,16 @@ struct BlackboxFrame
 /**
  * @brief 环形缓冲 + 故障导出
  *
- * @note **非线程安全**：设计为只在控制线程使用（Push/Tick/Trigger 同线程），
- *       因此不加锁 —— 200Hz 热路径上省掉一次 mutex。
+ * @note **控制线程只做内存操作**：Push/Tick/Trigger/快照都在控制线程，不加锁，
+ *       200Hz 热路径上省掉一次 mutex。到点导出时控制线程只把环形缓冲整体
+ *       swap 到一个局部 vector（O(1)，零拷贝、无磁盘 IO），再交给后台线程写盘，
+ *       避免 Dump 同步写 1.5MB CSV 卡住控制线程 ~28ms 而误触发电机 CommTimeout。
+ *       后台线程不访问 Blackbox 任何成员，故无需锁；析构时 join 等待写完。
  */
 class Blackbox
 {
 public:
+    ~Blackbox();
     /**
      * @brief 初始化环形缓冲
      * @param dir              导出目录
@@ -104,7 +109,15 @@ public:
     size_t Size() const { return count_; }
 
 private:
+    /// 控制线程调用：把环形缓冲按时间顺序拷进独立快照并复位，派发后台线程写盘（O(1)）
     void Dump();
+
+    /// 后台线程入口：只接收按时间排好序的快照与路径，不访问任何 Blackbox 成员
+    static void WriteCsvToFile(std::vector<BlackboxFrame> snapshot,
+                               int64_t trigger_ms,
+                               const std::string &path);
+
+    std::thread writer_;  ///< 后台写盘线程（下次派发前/析构时 join）
 
     std::string dir_ = "logs";
     std::vector<BlackboxFrame> ring_;
