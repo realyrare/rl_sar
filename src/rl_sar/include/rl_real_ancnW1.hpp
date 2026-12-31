@@ -182,7 +182,7 @@ private:
     // 既覆盖握手后头几个周期 TPDO 未到的启动窗口，又与腿侧 20ms 超时口径一致。
     std::array<int, 4> wheel_fb_miss_cnt_{};       ///< 各轮连续反馈超时周期数
     bool wheel_fault_detected_ = false;            ///< 本周期是否检测到任一轮毂失效
-    std::string wheel_fault_reason_;               ///< 失效描述（节点/故障码/超时，供安全态日志）
+    std::string wheel_fault_reason_;               ///< 汇总全部失效节点的描述（故障/掉使能带故障码，超时列 ID+个数，供安全态日志）
 
     /// 缓存 base.yaml 的 leg_motor_map（policy 0~11 → {总线索引, 电机 ID}）。
     /// 构造时读一次：GetState/SetCommand 都在 200Hz 热路径上，不能每 tick 解析 YAML。

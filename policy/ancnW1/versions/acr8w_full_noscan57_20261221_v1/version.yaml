@@ -80,4 +80,6 @@ notes: |                               # 自由备注（重要待办写这里）
     此前轮毂 status/fault/any_fault 解析了但未进安全逻辑，单轮故障/掉使能/反馈超时
     整机无感。现 GetState 缓存失效判据（any_fault / !enabled / 连续 4 周期=20ms 超时，
     仅 wheel_enabled_ 后监控），CheckSafety 复用 EngageSafety 整机阻尼缓降，
-    日志带故障节点与 0x603F，按 5 解除。口径见 README §13.2 与 eyou_rp_canopen_protocol.md §5。
+    日志汇总全部失效节点（故障/掉使能带 0x603F 优先于超时，超时列节点 ID+个数，
+    避免整条总线掉线时只报最后一个节点误读成单轮故障），按 5 解除。
+    口径见 README §13.2 与 eyou_rp_canopen_protocol.md §5。

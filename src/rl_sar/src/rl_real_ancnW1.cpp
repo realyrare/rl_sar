@@ -701,10 +701,14 @@ void RL_Real_AncnW1::GetState(RobotState<float> *state)
     //   ③ 反馈连续超时 kWheelFbMissLimit 个周期（20ms，对齐 MotorFsm::kFeedbackTimeout）
     // 任一轮命中即置 wheel_fault_detected_，由 CheckSafety 触发整机阻尼缓降，
     // 避免单轮失效后其余三轮继续推着机身跛行带翻。
+    // 多轮同时失效时汇总全部节点（故障/掉使能逐个带故障码，超时列出节点 ID 与个数），
+    // 避免只报最后一个节点而把总线级掉线误读成单轮故障。
     wheel_fault_detected_ = false;
     wheel_fault_reason_.clear();
     if (wheel_can_opened_ && wheel_enabled_ && wheel_driver_ != nullptr)
     {
+        std::vector<std::string> fault_details;  // 故障/掉使能节点逐条描述（带故障码/status）
+        std::vector<int> timeout_nodes;          // 反馈超时节点 ID
         for (size_t i = 0; i < wheel_node_ids_.size() && i < 4; ++i)
         {
             const int policy_idx = kNumLegJoints + static_cast<int>(i);
@@ -731,21 +735,49 @@ void RL_Real_AncnW1::GetState(RobotState<float> *state)
                 if (fb.any_fault || !fb.enabled)
                 {
                     std::ostringstream oss;
-                    oss << "轮毂节点 " << dev
+                    oss << "节点 " << dev
                         << (fb.any_fault ? " 故障（0x603F=" : " 掉使能（status=0x")
                         << std::hex << (fb.any_fault ? fb.fault : fb.status) << std::dec
                         << "，status=0x" << std::hex << fb.status << std::dec << "）";
-                    wheel_fault_detected_ = true;
-                    wheel_fault_reason_ = oss.str();
+                    fault_details.push_back(oss.str());
                 }
             }
             else if (++wheel_fb_miss_cnt_[i] >= kWheelFbMissLimit)
             {
                 // 反馈超时（驱动层已按 20ms 判新鲜度；连续 4 周期 = 20ms 确认掉线）
-                wheel_fault_detected_ = true;
-                wheel_fault_reason_ = "轮毂节点 " + std::to_string(dev) +
-                    " 反馈超时（连续 " + std::to_string(wheel_fb_miss_cnt_[i]) + " 周期）";
+                timeout_nodes.push_back(dev);
             }
+        }
+
+        // 汇总：故障/掉使能（带故障码）优先于超时，两类可同时报出
+        auto join_ids = [](const std::vector<int> &ids) {
+            std::string s;
+            for (size_t k = 0; k < ids.size(); ++k)
+            {
+                s += (k ? "," : "") + std::to_string(ids[k]);
+            }
+            return s;
+        };
+        if (!fault_details.empty())
+        {
+            wheel_fault_detected_ = true;
+            wheel_fault_reason_ = "轮毂故障：";
+            for (size_t k = 0; k < fault_details.size(); ++k)
+            {
+                wheel_fault_reason_ += (k ? "；" : "") + fault_details[k];
+            }
+            wheel_fault_reason_ += "（共 " + std::to_string(fault_details.size()) + " 个）";
+        }
+        if (!timeout_nodes.empty())
+        {
+            wheel_fault_detected_ = true;
+            if (!wheel_fault_reason_.empty())
+            {
+                wheel_fault_reason_ += "；";
+            }
+            wheel_fault_reason_ += "轮毂反馈超时：节点 " + join_ids(timeout_nodes) +
+                "（共 " + std::to_string(timeout_nodes.size()) +
+                " 个，连续 " + std::to_string(kWheelFbMissLimit) + " 周期=20ms）";
         }
     }
 }
